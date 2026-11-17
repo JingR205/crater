@@ -65,6 +65,9 @@ jobs:
       - name: Test job session and browser compatibility
         run: make test-job-sessions
 
+      - name: Test node snapshot agent
+        run: make test-snapshot-agent
+
   backend-build-check:
     runs-on: ubuntu-latest
     needs: backend-lint-check
@@ -104,3 +107,6 @@ jobs:
           go build -ldflags="-X main.AppVersion=${{ steps.set-version.outputs.app_version }} -X main.CommitSHA=${{ steps.set-version.outputs.commit_sha }} -X main.BuildType=${{ steps.set-version.outputs.build_type }} -X main.BuildTime=${{ steps.set-version.outputs.build_time }} -w -s" -o bin/linux_amd64/controller cmd/crater/main.go
         env:
           CGO_ENABLED: 0
+
+      - name: Build node snapshot agent image
+        run: make build-snapshot-agent-image SNAPSHOT_AGENT_IMAGE=crater-node-snapshot-agent:ci
