@@ -31,15 +31,21 @@ const (
 type DecisionReason string
 
 const (
-	ReasonObserveCandidate  DecisionReason = "observe_candidate"
-	ReasonCaptureCandidate  DecisionReason = "capture_candidate"
-	ReasonMissingContainer  DecisionReason = "missing_container_id"
-	ReasonNonInitProcess    DecisionReason = "non_init_process"
-	ReasonMissingMetadata   DecisionReason = "missing_cri_metadata"
-	ReasonWrongNamespace    DecisionReason = "wrong_pod_namespace"
-	ReasonSandboxContainer  DecisionReason = "sandbox_container"
-	ReasonPodUIDNotAllowed  DecisionReason = "pod_uid_not_allowed"
-	ReasonContainerNotAllow DecisionReason = "container_name_not_allowed"
+	ReasonObserveCandidate       DecisionReason = "observe_candidate"
+	ReasonCaptureCandidate       DecisionReason = "capture_candidate"
+	ReasonMissingContainer       DecisionReason = "missing_container_id"
+	ReasonNonInitProcess         DecisionReason = "non_init_process"
+	ReasonMissingMetadata        DecisionReason = "missing_cri_metadata"
+	ReasonWrongNamespace         DecisionReason = "wrong_pod_namespace"
+	ReasonSandboxContainer       DecisionReason = "sandbox_container"
+	ReasonExpectedExit           DecisionReason = "expected_termination"
+	ReasonPodUIDNotAllowed       DecisionReason = "pod_uid_not_allowed"
+	ReasonContainerNotAllow      DecisionReason = "container_name_not_allowed"
+	ReasonPodNotCached           DecisionReason = "pod_not_cached"
+	ReasonNodeNotCached          DecisionReason = "node_not_cached"
+	ReasonNodeDiskPressure       DecisionReason = "node_disk_pressure"
+	ReasonPodNeverRunning        DecisionReason = "pod_never_running"
+	ReasonUnsupportedPodTopology DecisionReason = "unsupported_pod_topology"
 )
 
 // ClassifierConfig defines the exact scope an agent is allowed to observe or capture.
@@ -83,8 +89,8 @@ func NewClassifier(config ClassifierConfig) (*Classifier, error) {
 	if config.WorkspaceNamespace == "" {
 		return nil, fmt.Errorf("workspace namespace is required")
 	}
-	if config.Mode == ModeCapture && (config.AllowedPodUID == "" || config.AllowedContainerName == "") {
-		return nil, fmt.Errorf("capture mode requires an exact pod UID and container name allowlist")
+	if (config.AllowedPodUID == "") != (config.AllowedContainerName == "") {
+		return nil, fmt.Errorf("capture allowlist requires both an exact pod UID and container name")
 	}
 
 	return &Classifier{config: config}, nil
@@ -106,7 +112,7 @@ func (c *Classifier) Classify(event ExitEvent, metadata *ContainerMetadata) Deci
 	if metadata == nil {
 		return Decision{Reason: ReasonMissingMetadata}
 	}
-	if metadata.PodNamespace == "" || metadata.PodName == "" || metadata.PodUID == "" || metadata.ContainerName == "" {
+	if !completeContainerMetadata(metadata) {
 		return Decision{Reason: ReasonMissingMetadata}
 	}
 	if metadata.PodNamespace != c.config.WorkspaceNamespace {
@@ -118,12 +124,20 @@ func (c *Classifier) Classify(event ExitEvent, metadata *ContainerMetadata) Deci
 	if c.config.Mode == ModeObserve {
 		return Decision{Candidate: true, Reason: ReasonObserveCandidate}
 	}
-	if metadata.PodUID != c.config.AllowedPodUID {
+	if event.ExitStatus == 0 {
+		return Decision{Reason: ReasonExpectedExit}
+	}
+	if c.config.AllowedPodUID != "" && metadata.PodUID != c.config.AllowedPodUID {
 		return Decision{Reason: ReasonPodUIDNotAllowed}
 	}
-	if metadata.ContainerName != c.config.AllowedContainerName {
+	if c.config.AllowedContainerName != "" && metadata.ContainerName != c.config.AllowedContainerName {
 		return Decision{Reason: ReasonContainerNotAllow}
 	}
 
 	return Decision{Candidate: true, Capture: true, Reason: ReasonCaptureCandidate}
+}
+
+func completeContainerMetadata(metadata *ContainerMetadata) bool {
+	return metadata.PodNamespace != "" && metadata.PodName != "" && metadata.PodUID != "" &&
+		metadata.ContainerName != ""
 }

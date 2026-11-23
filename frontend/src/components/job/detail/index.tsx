@@ -41,6 +41,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
 import JobPhaseLabel from '@/components/badge/job-phase-badge'
@@ -86,6 +87,7 @@ import {
   apiJobGetPods,
   apiJobGetYaml,
   apiJobSnapshot,
+  apiJobSnapshots,
   getJobStateType,
   isSingleJob,
 } from '@/services/api/vcjob'
@@ -141,6 +143,13 @@ export default function BaseCore({ jobName, ...props }: DetailPageCoreProps & { 
     queryKey: ['job', 'detail', jobName, 'pods'],
     queryFn: () => apiJobGetPods(jobName),
     select: (res) => res.data.sort((a, b) => a.name.localeCompare(b.name)),
+    enabled: !!jobName,
+  })
+
+  const snapshotQuery = useQuery({
+    queryKey: ['job', 'detail', jobName, 'snapshots'],
+    queryFn: () => apiJobSnapshots(jobName).then((response) => response.data),
+    refetchInterval: REFETCH_INTERVAL,
     enabled: !!jobName,
   })
 
@@ -483,6 +492,56 @@ export default function BaseCore({ jobName, ...props }: DetailPageCoreProps & { 
             />
           ),
           scrollable: true,
+        },
+        {
+          key: 'snapshots',
+          icon: SaveIcon,
+          label: t('snapshotAdmin.operations'),
+          children: (
+            <div className="space-y-3 p-4">
+              {snapshotQuery.isLoading && (
+                <p className="text-muted-foreground text-sm">{t('snapshotAdmin.loading')}</p>
+              )}
+              {!snapshotQuery.isLoading && (snapshotQuery.data?.length ?? 0) === 0 && (
+                <p className="text-muted-foreground text-sm">{t('snapshotAdmin.noOperations')}</p>
+              )}
+              {snapshotQuery.data?.map((snapshot) => (
+                <div key={snapshot.operationID} className="rounded-md border p-4 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">{snapshot.sourceJobName ?? jobName}</span>
+                    <Badge variant="outline">{snapshot.status}</Badge>
+                  </div>
+                  <div className="text-muted-foreground mt-2 grid gap-1">
+                    <span>
+                      {t('snapshotAdmin.stage')}: {snapshot.stage || '—'}
+                    </span>
+                    <span>
+                      {t('snapshotAdmin.node')}: {snapshot.sourceNodeName ?? '—'}
+                    </span>
+                    <span>
+                      {t('snapshotAdmin.image')}:{' '}
+                      {snapshot.status === 'Finished' && snapshot.imageLink ? (
+                        <Link
+                          to="/portal/env/registry/$name"
+                          params={{ name: snapshot.operationID }}
+                          className="text-primary hover:underline"
+                        >
+                          {t('snapshotAdmin.viewImage')}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </span>
+                    {snapshot.failureMessage && (
+                      <span className="text-destructive">{snapshot.failureMessage}</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ),
+          scrollable: true,
+          hidden: !isSingleJob(data.jobType),
         },
         {
           key: 'order',

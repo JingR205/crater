@@ -22,11 +22,12 @@ import (
 	"fmt"
 	"os/exec"
 	"path"
+	"sort"
 	"strings"
 	"time"
 )
 
-const localReferenceRepository = "localhost/crater-snapshot-spike"
+const localReferenceRepository = "localhost/crater-snapshot"
 
 const defaultMaxCommandOutputBytes = 4 * 1024
 
@@ -44,6 +45,16 @@ type CommandRunner interface {
 // CaptureRunner creates a local image reference for one exact container.
 type CaptureRunner interface {
 	Capture(ctx context.Context, request CaptureRequest) (CaptureResult, error)
+}
+
+// LocalImageCleaner removes only an exact local Snapshot reference.
+type LocalImageCleaner interface {
+	Remove(ctx context.Context, localReference string) error
+}
+
+// LocalImageInventory lists only references in the Agent's reserved local repository.
+type LocalImageInventory interface {
+	ListLocalReferences(ctx context.Context) ([]string, error)
 }
 
 // CaptureRequest identifies the exact exited container selected by the classifier.
@@ -163,11 +174,91 @@ func (c *Capturer) Capture(ctx context.Context, request CaptureRequest) (Capture
 	return result, nil
 }
 
+// Remove deletes one exact local Snapshot reference and treats an already absent image as success.
+func (c *Capturer) Remove(ctx context.Context, localReference string) error {
+	localReference = strings.TrimSpace(localReference)
+	if !localReferencePattern.MatchString(localReference) {
+		return fmt.Errorf("local Snapshot reference is invalid")
+	}
+	commandCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	result, err := c.runner.Run(
+		commandCtx,
+		c.nerdctlBinary,
+		"--address", c.containerdSocket,
+		"--data-root", c.nerdctlDataRoot,
+		"-n", c.runtimeNamespace,
+		"rmi",
+		localReference,
+	)
+	if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("nerdctl rmi timed out: %w", context.DeadlineExceeded)
+	}
+	if errors.Is(commandCtx.Err(), context.Canceled) {
+		return context.Canceled
+	}
+	if err != nil && !commandReportsMissingImage(result.Output) {
+		return fmt.Errorf("nerdctl rmi failed: %w", err)
+	}
+	return nil
+}
+
+// ListLocalReferences returns only validated references from the reserved local repository.
+func (c *Capturer) ListLocalReferences(ctx context.Context) ([]string, error) {
+	commandCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	result, err := c.runner.Run(
+		commandCtx,
+		c.nerdctlBinary,
+		"--address", c.containerdSocket,
+		"--data-root", c.nerdctlDataRoot,
+		"-n", c.runtimeNamespace,
+		"images",
+		"--filter", "reference="+localReferenceRepository+":*",
+		"--format", "{{.Repository}}:{{.Tag}}",
+	)
+	if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
+		return nil, fmt.Errorf("nerdctl images timed out: %w", context.DeadlineExceeded)
+	}
+	if errors.Is(commandCtx.Err(), context.Canceled) {
+		return nil, context.Canceled
+	}
+	if err != nil {
+		return nil, fmt.Errorf("nerdctl images failed: %w", err)
+	}
+	if result.Truncated {
+		return nil, fmt.Errorf("nerdctl images output exceeds size limit")
+	}
+	references := make([]string, 0)
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(result.Output, "\n") {
+		reference := strings.TrimSpace(line)
+		if reference == "" {
+			continue
+		}
+		if !localReferencePattern.MatchString(reference) {
+			return nil, fmt.Errorf("nerdctl images returned an unexpected local reference")
+		}
+		if _, found := seen[reference]; found {
+			continue
+		}
+		seen[reference] = struct{}{}
+		references = append(references, reference)
+	}
+	sort.Strings(references)
+	return references, nil
+}
+
 func buildLocalReference(request CaptureRequest) string {
 	seed := request.ContainerID + "\x00" + request.ExitedAt.UTC().Format(time.RFC3339Nano)
 	sum := sha256.Sum256([]byte(seed))
 	tag := hex.EncodeToString(sum[:8])
 	return localReferenceRepository + ":" + tag
+}
+
+func commandReportsMissingImage(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "not found") || strings.Contains(lower, "no such image")
 }
 
 // ExecCommandRunner executes commands with a fixed in-memory output ceiling.

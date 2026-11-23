@@ -95,17 +95,22 @@ func (r *ImageRegistry) UpdateQuotaForProject(c context.Context, projectName str
 }
 
 func (r *ImageRegistry) GetImageSize(c context.Context, fullImageName string) (int64, error) {
+	metadata, err := r.GetImageMetadata(c, fullImageName)
+	return metadata.Size, err
+}
+
+func (r *ImageRegistry) GetImageMetadata(c context.Context, fullImageName string) (ImageMetadata, error) {
 	projectName, imageName, imageTag, err := r.getImageInfo(fullImageName)
 	if err != nil {
-		return 0, err
+		return ImageMetadata{}, err
 	}
 
 	imageArtifact, err := r.harborClient.GetArtifact(c, projectName, imageName, imageTag)
 	if err != nil {
 		klog.Errorf("get image artifact failed! err:%+v", err)
-		return 0, err
+		return ImageMetadata{}, err
 	}
-	return imageArtifact.Size, nil
+	return ImageMetadata{Size: imageArtifact.Size, Digest: imageArtifact.Digest}, nil
 }
 
 // GenerateRandomPassword generates a random 10-character password

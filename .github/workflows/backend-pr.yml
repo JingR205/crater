@@ -68,6 +68,9 @@ jobs:
       - name: Test node snapshot agent
         run: make test-snapshot-agent
 
+      - name: Test automatic Snapshot backend
+        run: make test-snapshot-backend
+
   backend-build-check:
     runs-on: ubuntu-latest
     needs: backend-lint-check

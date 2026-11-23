@@ -21,6 +21,9 @@ type ImageRegistryInterface interface {
 	// GetImageSize gets the size of the image.
 	GetImageSize(ctx context.Context, fullImageName string) (int64, error)
 
+	// GetImageMetadata gets the size and content digest of the image.
+	GetImageMetadata(ctx context.Context, fullImageName string) (ImageMetadata, error)
+
 	CheckOrCreateUser(ctx context.Context, userName string) (string, error)
 
 	CheckUserExist(ctx context.Context, userName string) bool
@@ -36,6 +39,11 @@ type ImageRegistryInterface interface {
 	GetProjectDetail(c context.Context, userName string) (PorjetcDetail, error)
 
 	GetHarborIP() string
+}
+
+type ImageMetadata struct {
+	Size   int64
+	Digest string
 }
 
 type PorjetcDetail struct {

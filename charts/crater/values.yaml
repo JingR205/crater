@@ -36,6 +36,11 @@ images:
     repository: "ghcr.io/raids-lab/crater-agent"
     # -- Crater-Agent image tag
     tag: "latest"
+  nodeSnapshotAgent:
+    # -- Node-side automatic Snapshot Agent image repository
+    repository: "ghcr.io/raids-lab/crater-node-snapshot-agent"
+    # -- Node-side automatic Snapshot Agent image tag
+    tag: "latest"
   backend:
     # -- Backend service image repository
     repository: "ghcr.io/raids-lab/crater-backend"
@@ -152,6 +157,67 @@ agent:
     limits:
       cpu: 500m
       memory: 512Mi
+
+# -- Node-side automatic Snapshot Agent configuration
+nodeSnapshotAgent:
+  # -- Deploy one automatic Snapshot Agent on each eligible node
+  enabled: false
+  # -- Agent mode. Use observe for rollout verification and capture only after separate authorization
+  mode: observe
+  # -- Existing Secret in the release namespace containing the Backend authentication token; required when enabled
+  existingTokenSecretName: ""
+  # -- Key in existingTokenSecretName containing a random token of at least 32 characters
+  tokenKey: token
+  # -- Change this value after rotating the external token Secret to roll Backend and Agent pods
+  secretRevision: ""
+  # -- Host path of the containerd Unix socket used for events and local image operations
+  containerdSocket: /run/containerd/containerd.sock
+  # -- Containerd namespace containing Kubernetes containers and images
+  containerdNamespace: k8s.io
+  # -- Host directory used to persist the Agent queue and recover it after Pod restarts
+  stateHostPath: /var/lib/crater-snapshot-agent
+  # -- Host containerd storage path used only for filesystem free-space checks; change it when containerd uses a custom root
+  snapshotFilesystemHostPath: /var/lib/containerd
+  # -- Internal Backend base URL used for registration, status, and heartbeat requests
+  backendURL: http://crater-backend-svc/api
+  # -- Agent heartbeat interval; Backend marks an Agent offline after three intervals
+  heartbeatInterval: 30s
+  # -- Maximum container writable-layer size eligible for automatic Snapshot, in GiB
+  maxSnapshotSizeGiB: 40
+  # -- Minimum filesystem space that must remain after capture, in GiB
+  minFreeDiskGiB: 10
+  # -- Maximum number of durable local captures retained per node
+  maxQueuedCaptures: 10
+  # -- Maximum time an unconfirmed local capture is retained
+  localRetention: 1h
+  # -- Node selector for eligible Snapshot nodes; empty targets every schedulable node
+  nodeSelector: {}
+  # -- Tolerations for eligible Snapshot nodes
+  tolerations: []
+  # -- Affinity rules for Snapshot Agent Pods
+  affinity: {}
+  # -- NetworkPolicy settings for the Snapshot Agent
+  networkPolicy:
+    # -- Restrict Agent ingress and egress when the cluster enforces NetworkPolicy
+    enabled: true
+    # -- Optional Kubernetes API CIDRs; empty allows TCP 443 to any destination because Service CIDRs vary by cluster
+    apiServerCIDRs: []
+    # -- Namespace selector for cluster DNS pods
+    dnsNamespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    # -- Pod selector for cluster DNS pods
+    dnsPodSelector:
+      matchLabels:
+        k8s-app: kube-dns
+  # -- Resource requests and limits for each node Agent
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
 
 # -- Periodically refresh public model and dataset metadata from configured source endpoints
 modelMetadataRefresh:

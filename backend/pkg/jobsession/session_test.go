@@ -30,6 +30,12 @@ func localSession(t *testing.T, shell string) (run Runner, home string, env []st
 	if err := os.Mkdir(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Keep the login shell fixture hermetic on distributions that print a
+	// system MOTD for interactive login shells. The test still verifies the
+	// user-provided startup output below.
+	if err := os.WriteFile(filepath.Join(dir, ".hushlogin"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	entry := fmt.Sprintf("alice:x:%d:%d::%s:%s", os.Getuid(), os.Getgid(), dir, shell)
 	writeScript(t, filepath.Join(bin, "getent"), "#!/bin/sh\nprintf '%s\\n' "+quote(entry)+"\n")
 	env = []string{"PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "NB_USER=alice", "HOME=/incorrect", "SHELL=/incorrect", "USER=incorrect", "LOGNAME=incorrect", "CRATER_VALUE=a'b\nsecond=line", "CRATER_REMOVE=container", "ASCEND_HOME_PATH=/opt/ascend", "LD_LIBRARY_PATH=/vendor/lib"}

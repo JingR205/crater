@@ -29,6 +29,7 @@ import (
 	eventtypes "github.com/containerd/containerd/api/events"
 	containersapi "github.com/containerd/containerd/api/services/containers/v1"
 	eventsapi "github.com/containerd/containerd/api/services/events/v1"
+	snapshotsapi "github.com/containerd/containerd/api/services/snapshots/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	grpcmetadata "google.golang.org/grpc/metadata"
@@ -48,6 +49,7 @@ const (
 
 	maxLoggedErrorRunes       = 512
 	containerdNamespaceHeader = "containerd-namespace"
+	defaultPendingCaptures    = 10
 )
 
 var (
@@ -126,6 +128,7 @@ type RuntimeClient struct {
 	connection *grpc.ClientConn
 	events     eventsapi.EventsClient
 	containers containersapi.ContainersClient
+	snapshots  snapshotsapi.SnapshotsClient
 	namespace  string
 }
 
@@ -151,8 +154,29 @@ func NewRuntimeClient(socketPath, namespace string) (*RuntimeClient, error) {
 		connection: connection,
 		events:     eventsapi.NewEventsClient(connection),
 		containers: containersapi.NewContainersClient(connection),
+		snapshots:  snapshotsapi.NewSnapshotsClient(connection),
 		namespace:  namespace,
 	}, nil
+}
+
+// SnapshotUsage returns the exclusive writable-layer usage for one containerd snapshot.
+func (c *RuntimeClient) SnapshotUsage(ctx context.Context, snapshotter, key string) (int64, error) {
+	snapshotter = strings.TrimSpace(snapshotter)
+	key = strings.TrimSpace(key)
+	if snapshotter == "" || key == "" {
+		return 0, fmt.Errorf("snapshotter and snapshot key are required")
+	}
+	response, err := c.snapshots.Usage(c.namespacedContext(ctx), &snapshotsapi.UsageRequest{
+		Snapshotter: snapshotter,
+		Key:         key,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("read container writable-layer usage: %w", err)
+	}
+	if response == nil || response.Size < 0 {
+		return 0, fmt.Errorf("containerd returned invalid writable-layer usage")
+	}
+	return response.Size, nil
 }
 
 // Close releases the gRPC connection to containerd.
@@ -291,13 +315,20 @@ func DecodeEnvelope(envelope *EventEnvelope) (RuntimeEvent, error) {
 
 // AgentConfig wires runtime dependencies and bounded reconnect behavior.
 type AgentConfig struct {
-	Source         EventSource
-	MetadataLoader MetadataLoader
-	Classifier     *Classifier
-	Capturer       CaptureRunner
-	Logger         *slog.Logger
-	InitialBackoff time.Duration
-	MaximumBackoff time.Duration
+	Source                 EventSource
+	MetadataLoader         MetadataLoader
+	Classifier             *Classifier
+	Capturer               CaptureRunner
+	Processor              CaptureProcessor
+	Logger                 *slog.Logger
+	InitialBackoff         time.Duration
+	MaximumBackoff         time.Duration
+	MaximumPendingCaptures int
+}
+
+type captureCandidate struct {
+	event    ExitEvent
+	metadata *ContainerMetadata
 }
 
 // Agent observes containerd lifecycle events and captures only explicitly allowed exits.
@@ -305,10 +336,11 @@ type Agent struct {
 	source         EventSource
 	metadataLoader MetadataLoader
 	classifier     *Classifier
-	capturer       CaptureRunner
+	processor      CaptureProcessor
 	logger         *slog.Logger
 	initialBackoff time.Duration
 	maximumBackoff time.Duration
+	candidates     chan captureCandidate
 	sleep          func(context.Context, time.Duration) error
 }
 
@@ -326,8 +358,18 @@ func NewAgent(config *AgentConfig) (*Agent, error) {
 	if config.Classifier == nil {
 		return nil, fmt.Errorf("classifier is required")
 	}
-	if config.Classifier.Mode() == ModeCapture && config.Capturer == nil {
-		return nil, fmt.Errorf("capture mode requires a capture runner")
+	var processor CaptureProcessor
+	if config.Classifier.Mode() == ModeCapture {
+		processor = config.Processor
+		if processor == nil && config.Capturer != nil {
+			processor = directCaptureProcessor{capturer: config.Capturer}
+		}
+		if processor == nil {
+			return nil, fmt.Errorf("capture mode requires a capture processor")
+		}
+		if config.MaximumPendingCaptures <= 0 {
+			config.MaximumPendingCaptures = defaultPendingCaptures
+		}
 	}
 	if config.Logger == nil {
 		config.Logger = slog.Default()
@@ -339,20 +381,40 @@ func NewAgent(config *AgentConfig) (*Agent, error) {
 		config.MaximumBackoff = config.InitialBackoff
 	}
 
-	return &Agent{
+	agent := &Agent{
 		source:         config.Source,
 		metadataLoader: config.MetadataLoader,
 		classifier:     config.Classifier,
-		capturer:       config.Capturer,
+		processor:      processor,
 		logger:         config.Logger,
 		initialBackoff: config.InitialBackoff,
 		maximumBackoff: config.MaximumBackoff,
 		sleep:          sleepWithContext,
-	}, nil
+	}
+	if processor != nil {
+		agent.candidates = make(chan captureCandidate, config.MaximumPendingCaptures)
+	}
+	return agent, nil
 }
 
 // Run subscribes until the context is canceled and reconnects with bounded backoff.
 func (a *Agent) Run(ctx context.Context) error {
+	if a.processor != nil {
+		workerContext, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			a.captureWorker(workerContext)
+		}()
+		defer func() {
+			cancelWorker()
+			<-workerDone
+		}()
+	}
+	return a.runSubscriptions(ctx)
+}
+
+func (a *Agent) runSubscriptions(ctx context.Context) error {
 	backoff := a.initialBackoff
 	for {
 		if ctx.Err() != nil {
@@ -376,7 +438,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 			return fmt.Errorf("wait before containerd reconnect: %w", err)
 		}
-		backoff = min(backoff*2, a.maximumBackoff)
+		backoff = nextBackoff(backoff, a.maximumBackoff)
 	}
 }
 
@@ -400,16 +462,38 @@ func (a *Agent) consumeSubscription(ctx context.Context) (bool, error) {
 				return processedEvent, errEventChannelClosed
 			}
 			processedEvent = true
-			a.handleEnvelope(ctx, envelope)
+			a.dispatchEnvelope(ctx, envelope)
 		}
 	}
 }
 
 func (a *Agent) handleEnvelope(ctx context.Context, envelope *EventEnvelope) {
+	candidate := a.classifyEnvelope(ctx, envelope)
+	if candidate != nil {
+		a.processCapture(ctx, candidate)
+	}
+}
+
+func (a *Agent) dispatchEnvelope(ctx context.Context, envelope *EventEnvelope) {
+	candidate := a.classifyEnvelope(ctx, envelope)
+	if candidate == nil {
+		return
+	}
+	select {
+	case a.candidates <- *candidate:
+	default:
+		a.logger.Warn("Snapshot candidate queue is full",
+			"container", correlationID(candidate.event.ContainerID),
+			"pod_uid", correlationID(candidate.metadata.PodUID),
+		)
+	}
+}
+
+func (a *Agent) classifyEnvelope(ctx context.Context, envelope *EventEnvelope) *captureCandidate {
 	event, err := DecodeEnvelope(envelope)
 	if err != nil {
 		a.logger.Warn("ignored undecodable containerd event", "error", sanitizeError(err))
-		return
+		return nil
 	}
 	if event.Kind != EventTaskExit {
 		a.logger.Info("containerd cleanup event observed",
@@ -418,7 +502,7 @@ func (a *Agent) handleEnvelope(ctx context.Context, envelope *EventEnvelope) {
 			"snapshot", correlationID(event.SnapshotKey),
 			"event_time", formatEventTime(event.Timestamp),
 		)
-		return
+		return nil
 	}
 
 	containerMetadata, err := a.metadataLoader.Load(ctx, event.ContainerID)
@@ -427,7 +511,7 @@ func (a *Agent) handleEnvelope(ctx context.Context, envelope *EventEnvelope) {
 			"container", correlationID(event.ContainerID),
 			"error", sanitizeError(err, event.ContainerID),
 		)
-		return
+		return nil
 	}
 
 	exitEvent := ExitEvent{
@@ -451,25 +535,36 @@ func (a *Agent) handleEnvelope(ctx context.Context, envelope *EventEnvelope) {
 		"capture", decision.Capture,
 	)
 	if !decision.Capture {
-		return
+		return nil
 	}
+	return &captureCandidate{event: exitEvent, metadata: &containerMetadata}
+}
 
-	result, err := a.capturer.Capture(ctx, CaptureRequest{
-		ContainerID: event.ContainerID,
-		ExitedAt:    event.ExitedAt,
-	})
+func (a *Agent) captureWorker(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case candidate := <-a.candidates:
+			a.processCapture(ctx, &candidate)
+		}
+	}
+}
+
+func (a *Agent) processCapture(ctx context.Context, candidate *captureCandidate) {
+	result, err := a.processor.Process(ctx, candidate.event, candidate.metadata)
 	if err != nil {
 		a.logger.Error("local snapshot capture failed",
-			"container", correlationID(event.ContainerID),
+			"container", correlationID(candidate.event.ContainerID),
 			"local_reference", result.LocalReference,
-			"error", sanitizeError(err, event.ContainerID),
+			"error", sanitizeError(err, candidate.event.ContainerID),
 			"output_bytes", len(result.Output),
 			"output_truncated", result.OutputTruncated,
 		)
 		return
 	}
 	a.logger.Info("local snapshot capture completed",
-		"container", correlationID(event.ContainerID),
+		"container", correlationID(candidate.event.ContainerID),
 		"local_reference", result.LocalReference,
 		"output_bytes", len(result.Output),
 		"output_truncated", result.OutputTruncated,
@@ -517,4 +612,11 @@ func sleepWithContext(ctx context.Context, delay time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+func nextBackoff(current, maximum time.Duration) time.Duration {
+	if current >= maximum || current > maximum-current {
+		return maximum
+	}
+	return current * 2
 }

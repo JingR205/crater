@@ -59,6 +59,7 @@ type RegisterConfig struct {
 	BillingService           *service.BillingService
 	GpuAnalysisService       *service.GpuAnalysisService
 	UserBanService           *service.UserBanService
+	SnapshotService          *service.SnapshotService
 }
 
 // Registers is a slice of Manager Init functions.

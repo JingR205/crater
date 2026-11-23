@@ -236,6 +236,30 @@ func dropIndexIfPresent(db *gorm.DB, table string, value any, name string) error
 	return migrator.DropIndex(value, name)
 }
 
+func snapshotOperationMigration() *gormigrate.Migration {
+	return &gormigrate.Migration{
+		ID: "202611181200",
+		Migrate: func(tx *gorm.DB) error {
+			return createTableIfMissing(tx, &model.SnapshotOperation{})
+		},
+		Rollback: func(tx *gorm.DB) error {
+			return dropTableIfPresent(tx, &model.SnapshotOperation{})
+		},
+	}
+}
+
+func snapshotAgentStatusMigration() *gormigrate.Migration {
+	return &gormigrate.Migration{
+		ID: "202611181230",
+		Migrate: func(tx *gorm.DB) error {
+			return tx.AutoMigrate(&model.SnapshotAgentStatus{})
+		},
+		Rollback: func(tx *gorm.DB) error {
+			return tx.Migrator().DropTable(&model.SnapshotAgentStatus{})
+		},
+	}
+}
+
 //nolint:gocyclo // ignore cyclomatic complexity
 func main() {
 	db := query.GetDB()
@@ -1723,6 +1747,8 @@ func main() {
 		userContainerSysAdminMigration(),
 		agentFoundationMigration(),
 		approvalOrderReviewerMigration(),
+		snapshotOperationMigration(),
+		snapshotAgentStatusMigration(),
 	})
 
 	m.InitSchema(func(tx *gorm.DB) error {
@@ -1738,6 +1764,8 @@ func main() {
 			&model.Job{},
 			&model.AITask{},
 			&model.Kaniko{},
+			&model.SnapshotOperation{},
+			&model.SnapshotAgentStatus{},
 			&model.Image{},
 			&model.Jobtemplate{},
 			&model.Alert{},

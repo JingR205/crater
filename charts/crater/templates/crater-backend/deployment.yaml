@@ -33,6 +33,9 @@ spec:
         {{- if .Values.agent.enabled }}
         checksum/agent-secret-config: {{ printf "%s:%s" .Values.agent.existingSecretName .Values.agent.secretRevision | sha256sum }}
         {{- end }}
+        {{- if .Values.nodeSnapshotAgent.enabled }}
+        checksum/node-snapshot-agent-secret-config: {{ printf "%s:%s:%s" .Values.nodeSnapshotAgent.existingTokenSecretName .Values.nodeSnapshotAgent.tokenKey .Values.nodeSnapshotAgent.secretRevision | sha256sum }}
+        {{- end }}
     spec:
     {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -62,8 +65,9 @@ spec:
         - name: crater-backend-container
           image: {{ .Values.images.backend.repository }}:{{ .Values.images.backend.tag }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
-          {{- if .Values.agent.enabled }}
+          {{- if or .Values.agent.enabled .Values.nodeSnapshotAgent.enabled }}
           env:
+            {{- if .Values.agent.enabled }}
             - name: CRATER_AGENT_URL
               value: http://crater-agent:8000
             - name: CRATER_AGENT_INTERNAL_TOKEN
@@ -87,6 +91,14 @@ spec:
                   name: {{ required "agent.existingSecretName is required when agent.enabled=true" .Values.agent.existingSecretName }}
                   key: previous-encryption-keys
                   optional: true
+            {{- end }}
+            {{- if .Values.nodeSnapshotAgent.enabled }}
+            - name: CRATER_SNAPSHOT_AGENT_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "nodeSnapshotAgent.existingTokenSecretName is required when nodeSnapshotAgent.enabled=true" .Values.nodeSnapshotAgent.existingTokenSecretName }}
+                  key: {{ required "nodeSnapshotAgent.tokenKey is required when nodeSnapshotAgent.enabled=true" .Values.nodeSnapshotAgent.tokenKey }}
+            {{- end }}
           {{- end }}
           command:
             - /controller

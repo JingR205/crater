@@ -29,6 +29,7 @@ import { globalJobUrl } from '@/utils/store'
 
 import type { IFacetResponse, IPage, IResponse } from '../types'
 import { ImageInfoResponse } from './imagepack'
+import type { AdminSnapshot } from './snapshot'
 import { TerminatedState } from './tool'
 
 const store = getDefaultStore()
@@ -583,6 +584,9 @@ export const apiJobGetYaml = (jobName: string) =>
 
 export const apiJobGetEvent = (jobName: string) =>
   apiV1Get<IResponse<KubernetesEvent[]>>(`${JOB_URL}/${jobName}/event`)
+
+export const apiJobSnapshots = (jobName: string) =>
+  apiV1Get<IResponse<AdminSnapshot[]>>(`${JOB_URL}/${jobName}/snapshots`)
 
 export const apiJobTemplate = (jobName: string) =>
   apiV1Get<IResponse<string>>(`${JOB_URL}/${jobName}/template`)

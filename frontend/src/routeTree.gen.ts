@@ -34,6 +34,7 @@ import { Route as PortalMoreIndexRouteImport } from './routes/portal/more/index'
 import { Route as AdminUsersIndexRouteImport } from './routes/admin/users/index'
 import { Route as AdminStorageIndexRouteImport } from './routes/admin/storage/index'
 import { Route as AdminStatisticsIndexRouteImport } from './routes/admin/statistics/index'
+import { Route as AdminSnapshotsIndexRouteImport } from './routes/admin/snapshots/index'
 import { Route as AdminOperationLogsIndexRouteImport } from './routes/admin/operation-logs/index'
 import { Route as AdminMoreIndexRouteImport } from './routes/admin/more/index'
 import { Route as AdminJobsIndexRouteImport } from './routes/admin/jobs/index'
@@ -235,6 +236,11 @@ const AdminStatisticsIndexRoute = AdminStatisticsIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AdminStatisticsRouteRoute,
+} as any)
+const AdminSnapshotsIndexRoute = AdminSnapshotsIndexRouteImport.update({
+  id: '/snapshots/',
+  path: '/snapshots/',
+  getParentRoute: () => AdminRouteRoute,
 } as any)
 const AdminOperationLogsIndexRoute = AdminOperationLogsIndexRouteImport.update({
   id: '/operation-logs/',
@@ -687,6 +693,7 @@ export interface FileRoutesByFullPath {
   '/admin/jobs/': typeof AdminJobsIndexRoute
   '/admin/more': typeof AdminMoreIndexRoute
   '/admin/operation-logs': typeof AdminOperationLogsIndexRoute
+  '/admin/snapshots': typeof AdminSnapshotsIndexRoute
   '/admin/statistics/': typeof AdminStatisticsIndexRoute
   '/admin/storage/': typeof AdminStorageIndexRoute
   '/admin/users/': typeof AdminUsersIndexRoute
@@ -768,6 +775,7 @@ export interface FileRoutesByTo {
   '/admin/jobs': typeof AdminJobsIndexRoute
   '/admin/more': typeof AdminMoreIndexRoute
   '/admin/operation-logs': typeof AdminOperationLogsIndexRoute
+  '/admin/snapshots': typeof AdminSnapshotsIndexRoute
   '/admin/statistics': typeof AdminStatisticsIndexRoute
   '/admin/storage': typeof AdminStorageIndexRoute
   '/admin/users': typeof AdminUsersIndexRoute
@@ -872,6 +880,7 @@ export interface FileRoutesById {
   '/admin/jobs/': typeof AdminJobsIndexRoute
   '/admin/more/': typeof AdminMoreIndexRoute
   '/admin/operation-logs/': typeof AdminOperationLogsIndexRoute
+  '/admin/snapshots/': typeof AdminSnapshotsIndexRoute
   '/admin/statistics/': typeof AdminStatisticsIndexRoute
   '/admin/storage/': typeof AdminStorageIndexRoute
   '/admin/users/': typeof AdminUsersIndexRoute
@@ -977,6 +986,7 @@ export interface FileRouteTypes {
     | '/admin/jobs/'
     | '/admin/more'
     | '/admin/operation-logs'
+    | '/admin/snapshots'
     | '/admin/statistics/'
     | '/admin/storage/'
     | '/admin/users/'
@@ -1058,6 +1068,7 @@ export interface FileRouteTypes {
     | '/admin/jobs'
     | '/admin/more'
     | '/admin/operation-logs'
+    | '/admin/snapshots'
     | '/admin/statistics'
     | '/admin/storage'
     | '/admin/users'
@@ -1161,6 +1172,7 @@ export interface FileRouteTypes {
     | '/admin/jobs/'
     | '/admin/more/'
     | '/admin/operation-logs/'
+    | '/admin/snapshots/'
     | '/admin/statistics/'
     | '/admin/storage/'
     | '/admin/users/'
@@ -1391,6 +1403,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/admin/statistics/'
       preLoaderRoute: typeof AdminStatisticsIndexRouteImport
       parentRoute: typeof AdminStatisticsRouteRoute
+    }
+    '/admin/snapshots/': {
+      id: '/admin/snapshots/'
+      path: '/snapshots'
+      fullPath: '/admin/snapshots'
+      preLoaderRoute: typeof AdminSnapshotsIndexRouteImport
+      parentRoute: typeof AdminRouteRoute
     }
     '/admin/operation-logs/': {
       id: '/admin/operation-logs/'
@@ -2097,6 +2116,7 @@ interface AdminRouteRouteChildren {
   AdminCronjobsIndexRoute: typeof AdminCronjobsIndexRoute
   AdminMoreIndexRoute: typeof AdminMoreIndexRoute
   AdminOperationLogsIndexRoute: typeof AdminOperationLogsIndexRoute
+  AdminSnapshotsIndexRoute: typeof AdminSnapshotsIndexRoute
   AdminEnvImagesIndexRoute: typeof AdminEnvImagesIndexRoute
 }
 
@@ -2122,6 +2142,7 @@ const AdminRouteRouteChildren: AdminRouteRouteChildren = {
   AdminCronjobsIndexRoute: AdminCronjobsIndexRoute,
   AdminMoreIndexRoute: AdminMoreIndexRoute,
   AdminOperationLogsIndexRoute: AdminOperationLogsIndexRoute,
+  AdminSnapshotsIndexRoute: AdminSnapshotsIndexRoute,
   AdminEnvImagesIndexRoute: AdminEnvImagesIndexRoute,
 }
 

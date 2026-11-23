@@ -23,6 +23,8 @@ import (
 	"time"
 )
 
+const testLocalReference = "localhost/crater-snapshot:0123456789abcdef"
+
 type commandRunnerFunc func(context.Context, string, ...string) (CommandResult, error)
 
 func (fn commandRunnerFunc) Run(ctx context.Context, name string, args ...string) (CommandResult, error) {
@@ -67,7 +69,7 @@ func TestCapturerUsesExactContainerWithoutShell(t *testing.T) {
 	if !reflect.DeepEqual(gotArgs, wantArgs) {
 		t.Fatalf("command args = %#v, want %#v", gotArgs, wantArgs)
 	}
-	if matched := regexp.MustCompile(`^localhost/crater-snapshot-spike:[a-f0-9]{16}$`).MatchString(result.LocalReference); !matched {
+	if matched := regexp.MustCompile(`^localhost/crater-snapshot:[a-f0-9]{16}$`).MatchString(result.LocalReference); !matched {
 		t.Fatalf("unsafe local reference %q", result.LocalReference)
 	}
 	if result.Output != "committed" || result.OutputTruncated {
@@ -154,6 +156,92 @@ func TestNewCapturerRejectsInvalidPaths(t *testing.T) {
 				t.Fatalf("NewCapturer() error = nil, want invalid path error")
 			}
 		})
+	}
+}
+
+func TestCapturerRemoveIsScopedAndIdempotent(t *testing.T) {
+	var calls [][]string
+	runner := commandRunnerFunc(func(_ context.Context, _ string, args ...string) (CommandResult, error) {
+		calls = append(calls, append([]string(nil), args...))
+		return CommandResult{Output: "image not found"}, errors.New("exit status 1")
+	})
+	capturer, err := NewCapturer(&CapturerConfig{
+		Runner: runner, NerdctlBinary: "nerdctl", ContainerdSocket: "/run/containerd/containerd.sock",
+		NerdctlDataRoot: "/tmp/nerdctl", RuntimeNamespace: "k8s.io", Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewCapturer() error = %v", err)
+	}
+	reference := testLocalReference
+	if err := capturer.Remove(t.Context(), reference); err != nil {
+		t.Fatalf("Remove() error = %v", err)
+	}
+	want := []string{
+		"--address", "/run/containerd/containerd.sock", "--data-root", "/tmp/nerdctl",
+		"-n", "k8s.io", "rmi", reference,
+	}
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0], want) {
+		t.Fatalf("Remove() calls = %#v, want %#v", calls, want)
+	}
+	if err := capturer.Remove(t.Context(), "registry.example/project/image:tag"); err == nil {
+		t.Fatal("Remove() accepted a non-local Snapshot reference")
+	}
+}
+
+func TestCapturerListsOnlyValidatedReservedReferences(t *testing.T) {
+	var gotArgs []string
+	runner := commandRunnerFunc(func(_ context.Context, _ string, args ...string) (CommandResult, error) {
+		gotArgs = append([]string(nil), args...)
+		return CommandResult{Output: "localhost/crater-snapshot:bbbbbbbbbbbbbbbb\n" +
+			"localhost/crater-snapshot:aaaaaaaaaaaaaaaa\n" +
+			"localhost/crater-snapshot:bbbbbbbbbbbbbbbb\n"}, nil
+	})
+	capturer, err := NewCapturer(&CapturerConfig{
+		Runner: runner, NerdctlBinary: "nerdctl", ContainerdSocket: "/run/containerd/containerd.sock",
+		NerdctlDataRoot: "/tmp/nerdctl", RuntimeNamespace: "k8s.io", Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewCapturer() error = %v", err)
+	}
+	references, err := capturer.ListLocalReferences(t.Context())
+	if err != nil {
+		t.Fatalf("ListLocalReferences() error = %v", err)
+	}
+	wantReferences := []string{
+		"localhost/crater-snapshot:aaaaaaaaaaaaaaaa",
+		"localhost/crater-snapshot:bbbbbbbbbbbbbbbb",
+	}
+	if !reflect.DeepEqual(references, wantReferences) {
+		t.Fatalf("references = %v, want %v", references, wantReferences)
+	}
+	wantArgs := []string{
+		"--address", "/run/containerd/containerd.sock", "--data-root", "/tmp/nerdctl",
+		"-n", "k8s.io", "images", "--filter", "reference=" + localReferenceRepository + ":*",
+		"--format", "{{.Repository}}:{{.Tag}}",
+	}
+	if !reflect.DeepEqual(gotArgs, wantArgs) {
+		t.Fatalf("ListLocalReferences() args = %#v, want %#v", gotArgs, wantArgs)
+	}
+}
+
+func TestCapturerRejectsUnsafeOrTruncatedImageInventory(t *testing.T) {
+	for _, result := range []CommandResult{
+		{Output: "registry.example/unrelated:image"},
+		{Output: "localhost/crater-snapshot:aaaaaaaaaaaaaaaa", Truncated: true},
+	} {
+		runner := commandRunnerFunc(func(context.Context, string, ...string) (CommandResult, error) {
+			return result, nil
+		})
+		capturer, err := NewCapturer(&CapturerConfig{
+			Runner: runner, NerdctlBinary: "nerdctl", ContainerdSocket: "/run/containerd/containerd.sock",
+			NerdctlDataRoot: "/tmp/nerdctl", RuntimeNamespace: "k8s.io", Timeout: time.Second,
+		})
+		if err != nil {
+			t.Fatalf("NewCapturer() error = %v", err)
+		}
+		if _, err := capturer.ListLocalReferences(t.Context()); err == nil {
+			t.Fatalf("ListLocalReferences() accepted result %#v", result)
+		}
 	}
 }
 

@@ -39,26 +39,31 @@ import (
 	"github.com/raids-lab/crater/dao/model"
 	"github.com/raids-lab/crater/dao/query"
 	"github.com/raids-lab/crater/pkg/config"
-	"github.com/raids-lab/crater/pkg/imageregistry"
 	"github.com/raids-lab/crater/pkg/packer"
 )
 
-// VcJobReconciler reconciles a AIJob object
-type BuildKitReconciler struct {
-	client.Client
-	Scheme        *runtime.Scheme
-	log           logr.Logger
-	imageRegistry imageregistry.ImageRegistryInterface
+type imageBuildFinalizer interface {
+	Finalize(ctx context.Context, imagePackName string) (*model.Image, error)
+	MarkSnapshotPushFailed(ctx context.Context, imagePackName string) error
+	RecordSnapshotPushAttempts(ctx context.Context, imagePackName string, attempts int32) error
 }
 
-// NewVcJobReconciler returns a new reconcile.Reconciler
+// BuildKitReconciler reconciles image-build Jobs with their database records.
+type BuildKitReconciler struct {
+	client.Client
+	Scheme              *runtime.Scheme
+	log                 logr.Logger
+	imageBuildFinalizer imageBuildFinalizer
+}
+
+// NewBuildKitReconciler returns a new image-build reconciler.
 func NewBuildKitReconciler(crClient client.Client, scheme *runtime.Scheme,
-	imageRegistry imageregistry.ImageRegistryInterface) *BuildKitReconciler {
+	imageBuildFinalizer imageBuildFinalizer) *BuildKitReconciler {
 	return &BuildKitReconciler{
-		Client:        crClient,
-		Scheme:        scheme,
-		log:           ctrl.Log.WithName("BuildKit-reconciler"),
-		imageRegistry: imageRegistry,
+		Client:              crClient,
+		Scheme:              scheme,
+		log:                 ctrl.Log.WithName("BuildKit-reconciler"),
+		imageBuildFinalizer: imageBuildFinalizer,
 	}
 }
 
@@ -92,6 +97,8 @@ var (
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.13.0/pkg/reconcile
 
 // Reconcile 主要用于同步 ImagePack 的状态到数据库中
+//
+//nolint:gocyclo // Reconcile keeps terminal-state and recovery branches explicit.
 func (r *BuildKitReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	k := query.Kaniko
@@ -134,25 +141,45 @@ func (r *BuildKitReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// 6. get the job status from k8s job
 	oldStatus := kaniko.Status
 	jobStatus := r.getJobBuildStatus(ctx, &job)
+	if kaniko.BuildSource == model.Snapshot {
+		attempts := job.Status.Active + job.Status.Succeeded + job.Status.Failed
+		if attempts > 0 {
+			if err = r.imageBuildFinalizer.RecordSnapshotPushAttempts(ctx, kaniko.ImagePackName, attempts); err != nil {
+				logger.Error(err, "failed to persist snapshot push attempts")
+				return ctrl.Result{Requeue: true}, err
+			}
+		}
+	}
 
-	// 7. if buildkit job finished
-	if jobStatus == model.BuildJobFinished && kaniko.Status != model.BuildJobFinished {
-		var size int64
-		size, err = r.imageRegistry.GetImageSize(ctx, kaniko.ImageLink)
-		if err != nil {
-			logger.Error(err, "get image size failed")
+	// 7. Finalize successful builds through one idempotent database path. Calling
+	// it for an already-finished operation also repairs a missing Image record.
+	if jobStatus == model.BuildJobFinished {
+		if kaniko.BuildSource == model.Snapshot &&
+			!model.CanTransitionSnapshotBuildStatus(kaniko.Status, jobStatus) {
+			logger.Info("Ignoring invalid snapshot status transition",
+				"job", job.Name, "current", kaniko.Status, "next", jobStatus)
+			return ctrl.Result{}, nil
+		}
+		if _, err = r.imageBuildFinalizer.Finalize(ctx, kaniko.ImagePackName); err != nil {
+			logger.Error(err, "image build finalization failed")
 			return ctrl.Result{Requeue: true}, err
 		}
-		// 8. update kaniko record size
-		if err = r.updateKanikoSize(ctx, kaniko, size); err != nil {
-			logger.Error(err, "kaniko record size updated failed")
+		logger.Info("image build finalized", "job", job.Name, "previousStatus", oldStatus)
+		return ctrl.Result{}, nil
+	}
+
+	if kaniko.BuildSource == model.Snapshot &&
+		!model.CanTransitionSnapshotBuildStatus(kaniko.Status, jobStatus) {
+		logger.Info("Ignoring invalid snapshot status transition",
+			"job", job.Name, "current", kaniko.Status, "next", jobStatus)
+		return ctrl.Result{}, nil
+	}
+	if kaniko.BuildSource == model.Snapshot && jobStatus == model.BuildJobFailed {
+		if err = r.imageBuildFinalizer.MarkSnapshotPushFailed(ctx, kaniko.ImagePackName); err != nil {
+			logger.Error(err, "failed to persist snapshot push failure")
 			return ctrl.Result{Requeue: true}, err
 		}
-		// 9. create image record
-		if err = r.createImageRecord(ctx, kaniko); err != nil {
-			logger.Error(err, "create image record failed")
-			return ctrl.Result{Requeue: true}, err
-		}
+		return ctrl.Result{}, nil
 	}
 
 	if err = r.updateKanikoStatus(ctx, kaniko, jobStatus); err != nil {
@@ -179,10 +206,25 @@ func (r *BuildKitReconciler) handleJobNotFound(ctx context.Context, jobName stri
 		logger.Error(err, "unable to fetch kaniko record in database")
 		return ctrl.Result{Requeue: true}, err
 	}
+	stage := model.SnapshotStage("")
+	if kaniko.BuildSource == model.Snapshot {
+		var snapshot model.SnapshotOperation
+		if snapshotErr := k.WithContext(ctx).UnderlyingDB().Session(&gorm.Session{NewDB: true}).
+			Where("image_pack_name = ?", kaniko.ImagePackName).First(&snapshot).Error; snapshotErr == nil {
+			stage = snapshotOperationStage(&snapshot)
+		}
+	}
+	if kaniko.Status == model.BuildJobFinished ||
+		(kaniko.BuildSource == model.Snapshot && stage == model.SnapshotStageFinalizing) {
+		if _, err = r.imageBuildFinalizer.Finalize(ctx, kaniko.ImagePackName); err != nil {
+			logger.Error(err, "failed to recover finalized image after Job deletion")
+			return ctrl.Result{Requeue: true}, err
+		}
+		return ctrl.Result{}, nil
+	}
 
 	// 如果数据库记录中，任务已经处于终止态，则无需更新状态
-	if kaniko.Status == model.BuildJobFinished ||
-		kaniko.Status == model.BuildJobFailed ||
+	if kaniko.Status == model.BuildJobFailed ||
 		kaniko.Status == model.BuildJobCanceled {
 		logger.Info("kaniko already in terminal state: " + string(kaniko.Status))
 		return ctrl.Result{}, nil
@@ -243,64 +285,26 @@ func (r *BuildKitReconciler) updateKanikoStatus(ctx context.Context, kaniko *mod
 	_, err := k.WithContext(ctx).
 		Where(k.ImagePackName.Eq(kaniko.ImagePackName)).
 		Update(k.Status, status)
-	return err
-}
-
-func (r *BuildKitReconciler) updateKanikoSize(ctx context.Context, kaniko *model.Kaniko, size int64) error {
-	k := query.Kaniko
-	_, err := k.WithContext(ctx).
-		Where(k.ImagePackName.Eq(kaniko.ImagePackName)).
-		Update(k.Size, size)
-	return err
-}
-
-func (r *BuildKitReconciler) createImageRecord(ctx context.Context, kaniko *model.Kaniko) error {
-	logger := log.FromContext(ctx)
-	im := query.Image
-
-	// Check if the image record already exists
-	_, err := im.WithContext(ctx).Where(im.ImagePackName.Eq(kaniko.ImagePackName)).First()
-	if err == nil {
-		logger.Error(err, "Image record already existed")
-		// skip if image record already exists
-		return nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		logger.Error(err, "encounter other error when querying image record")
+	if err != nil || kaniko.BuildSource != model.Snapshot {
 		return err
 	}
+	return k.WithContext(ctx).UnderlyingDB().Session(&gorm.Session{NewDB: true}).Model(&model.SnapshotOperation{}).
+		Where("image_pack_name = ?", kaniko.ImagePackName).Update("status", status).Error
+}
 
-	// Create a new image record
-	taskType := model.JobTypeCustom
-	if kaniko.BuildSource == model.Snapshot {
-		taskType = model.JobTypeJupyter
+func snapshotOperationStage(operation *model.SnapshotOperation) model.SnapshotStage {
+	if operation == nil || operation.SnapshotStage == nil {
+		return ""
 	}
-	image := &model.Image{
-		UserID:        kaniko.UserID,
-		ImageLink:     kaniko.ImageLink,
-		Description:   kaniko.Description,
-		ImagePackName: &kaniko.ImagePackName,
-		IsPublic:      false,
-		TaskType:      taskType,
-		ImageSource:   model.ImageCreateType,
-		Size:          kaniko.Size,
-		Tags:          kaniko.Tags,
-		Archs:         kaniko.Archs,
-	}
-	err = im.WithContext(ctx).Create(image)
-	if err != nil {
-		logger.Error(err, "Image record creation failed")
-		return err
-	}
-
-	logger.Info("Image record created successfully: " + kaniko.ImagePackName)
-	return nil
+	return *operation.SnapshotStage
 }
 
 func (r *BuildKitReconciler) getJobBuildStatus(ctx context.Context, job *batchv1.Job) model.BuildStatus {
-	// Check if the job has succeeded or failed
-	if job.Status.Succeeded == 1 {
+	// Pod success/failure counters are not terminal when a Job allows retries.
+	// Only the Job controller's terminal conditions may close the build operation.
+	if jobConditionTrue(job, batchv1.JobComplete) {
 		return model.BuildJobFinished
-	} else if job.Status.Failed == 1 {
+	} else if jobConditionTrue(job, batchv1.JobFailed) {
 		return model.BuildJobFailed
 	}
 
@@ -333,4 +337,14 @@ func (r *BuildKitReconciler) getJobBuildStatus(ctx context.Context, job *batchv1
 	}
 
 	return model.BuildJobPending
+}
+
+func jobConditionTrue(job *batchv1.Job, conditionType batchv1.JobConditionType) bool {
+	for i := range job.Status.Conditions {
+		condition := &job.Status.Conditions[i]
+		if condition.Type == conditionType && condition.Status == v1.ConditionTrue {
+			return true
+		}
+	}
+	return false
 }

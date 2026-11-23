@@ -94,6 +94,22 @@ definitions:
     - Snapshot
     - EnvdAdvanced
     - EnvdRaw
+  github_com_raids-lab_crater_dao_model.BuildStatus:
+    enum:
+    - Initial
+    - Pending
+    - Running
+    - Finished
+    - Failed
+    - Canceled
+    type: string
+    x-enum-varnames:
+    - BuildJobInitial
+    - BuildJobPending
+    - BuildJobRunning
+    - BuildJobFinished
+    - BuildJobFailed
+    - BuildJobCanceled
   github_com_raids-lab_crater_dao_model.CraterResourceType:
     enum:
     - gpu
@@ -262,6 +278,32 @@ definitions:
     - RoleGuest
     - RoleUser
     - RoleAdmin
+  github_com_raids-lab_crater_dao_model.SnapshotStage:
+    enum:
+    - Capturing
+    - Captured
+    - Pushing
+    - Finalizing
+    - Skipped
+    - Completed
+    type: string
+    x-enum-varnames:
+    - SnapshotStageCapturing
+    - SnapshotStageCaptured
+    - SnapshotStagePushing
+    - SnapshotStageFinalizing
+    - SnapshotStageSkipped
+    - SnapshotStageCompleted
+  github_com_raids-lab_crater_dao_model.SnapshotTrigger:
+    enum:
+    - Manual
+    - TaskExit
+    - StopAndSave
+    type: string
+    x-enum-varnames:
+    - SnapshotTriggerManual
+    - SnapshotTriggerTaskExit
+    - SnapshotTriggerStopAndSave
   github_com_raids-lab_crater_dao_model.Status:
     enum:
     - 0
@@ -602,6 +644,30 @@ definitions:
       msg:
         type: string
     type: object
+  github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotAgentInfo:
+    properties:
+      code:
+        description: 依然保持 int (ErrorCode) 类型
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentInfo'
+        type: array
+      msg:
+        type: string
+    type: object
+  github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotInfo:
+    properties:
+      code:
+        description: 依然保持 int (ErrorCode) 类型
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotInfo'
+        type: array
+      msg:
+        type: string
+    type: object
   github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_pkg_crclient_Pod:
     properties:
       code:
@@ -761,6 +827,56 @@ definitions:
         type: integer
       data:
         $ref: '#/definitions/github_com_raids-lab_crater_internal_service.ResourceLimitCheckResult'
+      msg:
+        type: string
+    type: object
+  ? github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotAgentHeartbeatAcknowledgement
+  : properties:
+      code:
+        description: 依然保持 int (ErrorCode) 类型
+        type: integer
+      data:
+        $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatAcknowledgement'
+      msg:
+        type: string
+    type: object
+  github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotInfo:
+    properties:
+      code:
+        description: 依然保持 int (ErrorCode) 类型
+        type: integer
+      data:
+        $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotInfo'
+      msg:
+        type: string
+    type: object
+  github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotOperationStatus:
+    properties:
+      code:
+        description: 依然保持 int (ErrorCode) 类型
+        type: integer
+      data:
+        $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotOperationStatus'
+      msg:
+        type: string
+    type: object
+  github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotPage:
+    properties:
+      code:
+        description: 依然保持 int (ErrorCode) 类型
+        type: integer
+      data:
+        $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotPage'
+      msg:
+        type: string
+    type: object
+  github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotRegistration:
+    properties:
+      code:
+        description: 依然保持 int (ErrorCode) 类型
+        type: integer
+      data:
+        $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotRegistration'
       msg:
         type: string
     type: object
@@ -1295,6 +1411,192 @@ definitions:
         type: string
       used:
         type: string
+    type: object
+  github_com_raids-lab_crater_internal_service.SnapshotAction:
+    enum:
+    - queued
+    - discard
+    - already_finished
+    - retry
+    type: string
+    x-enum-varnames:
+    - SnapshotActionQueued
+    - SnapshotActionDiscard
+    - SnapshotActionAlreadyFinished
+    - SnapshotActionRetry
+  github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatAcknowledgement:
+    properties:
+      heartbeatIntervalSeconds:
+        type: integer
+      lastHeartbeatAt:
+        type: string
+      offlineAfterSeconds:
+        type: integer
+    type: object
+  github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatRequest:
+    properties:
+      agentVersion:
+        maxLength: 64
+        type: string
+      mode:
+        enum:
+        - observe
+        - capture
+        type: string
+    required:
+    - agentVersion
+    - mode
+    type: object
+  github_com_raids-lab_crater_internal_service.SnapshotAgentInfo:
+    properties:
+      agentVersion:
+        type: string
+      lastHeartbeatAt:
+        type: string
+      mode:
+        type: string
+      nodeName:
+        type: string
+      online:
+        type: boolean
+    type: object
+  github_com_raids-lab_crater_internal_service.SnapshotInfo:
+    properties:
+      capturedAt:
+        type: string
+      completedAt:
+        type: string
+      createdAt:
+        type: string
+      exitCode:
+        type: integer
+      failureCode:
+        type: string
+      failureMessage:
+        type: string
+      imageDigest:
+        type: string
+      imageLink:
+        type: string
+      operationID:
+        type: string
+      pushAttempts:
+        type: integer
+      size:
+        type: integer
+      sourceContainerName:
+        type: string
+      sourceJobName:
+        type: string
+      sourceJobType:
+        $ref: '#/definitions/github_com_raids-lab_crater_dao_model.JobType'
+      sourceNodeName:
+        type: string
+      sourcePodName:
+        type: string
+      stage:
+        $ref: '#/definitions/github_com_raids-lab_crater_dao_model.SnapshotStage'
+      status:
+        $ref: '#/definitions/github_com_raids-lab_crater_dao_model.BuildStatus'
+      terminationReason:
+        type: string
+      trigger:
+        $ref: '#/definitions/github_com_raids-lab_crater_dao_model.SnapshotTrigger'
+      updatedAt:
+        type: string
+      userID:
+        type: integer
+      username:
+        type: string
+    type: object
+  github_com_raids-lab_crater_internal_service.SnapshotOperationStatus:
+    properties:
+      canDeleteLocal:
+        type: boolean
+      operationID:
+        type: string
+      retryAfterSeconds:
+        type: integer
+      stage:
+        $ref: '#/definitions/github_com_raids-lab_crater_dao_model.SnapshotStage'
+      status:
+        $ref: '#/definitions/github_com_raids-lab_crater_dao_model.BuildStatus'
+    type: object
+  github_com_raids-lab_crater_internal_service.SnapshotPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotInfo'
+        type: array
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      total:
+        type: integer
+    type: object
+  github_com_raids-lab_crater_internal_service.SnapshotRegisterRequest:
+    properties:
+      agentVersion:
+        maxLength: 64
+        type: string
+      capturedAt:
+        type: string
+      containerIDHash:
+        type: string
+      containerName:
+        maxLength: 63
+        type: string
+      exitCode:
+        type: integer
+      exitedAt:
+        type: string
+      idempotencyKey:
+        type: string
+      localReference:
+        maxLength: 512
+        type: string
+      namespace:
+        maxLength: 63
+        type: string
+      nodeName:
+        maxLength: 253
+        type: string
+      observedReason:
+        maxLength: 128
+        type: string
+      podName:
+        maxLength: 253
+        type: string
+      podUID:
+        maxLength: 64
+        type: string
+    required:
+    - capturedAt
+    - containerIDHash
+    - containerName
+    - exitedAt
+    - idempotencyKey
+    - localReference
+    - namespace
+    - nodeName
+    - podName
+    - podUID
+    type: object
+  github_com_raids-lab_crater_internal_service.SnapshotRegistration:
+    properties:
+      action:
+        $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAction'
+      localRetentionSeconds:
+        type: integer
+      operationID:
+        type: string
+      retryAfterSeconds:
+        type: integer
+      stage:
+        $ref: '#/definitions/github_com_raids-lab_crater_dao_model.SnapshotStage'
+      status:
+        $ref: '#/definitions/github_com_raids-lab_crater_dao_model.BuildStatus'
     type: object
   github_com_raids-lab_crater_internal_service.UserJobPermissions:
     properties:
@@ -3868,6 +4170,105 @@ paths:
       summary: 获取平台缓存的模型或数据集来源 Logo
       tags:
       - Dataset
+  /internal/v1/node-snapshot-agents/{nodeName}/heartbeat:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Kubernetes node name
+        in: path
+        name: nodeName
+        required: true
+        type: string
+      - description: Agent identity
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotAgentHeartbeatAcknowledgement'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+      security:
+      - Bearer: []
+      summary: Record a node Snapshot Agent heartbeat
+      tags:
+      - Node Snapshot Internal
+  /internal/v1/node-snapshots/{operationID}:
+    get:
+      parameters:
+      - description: Snapshot operation ID
+        in: path
+        name: operationID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotOperationStatus'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+      security:
+      - Bearer: []
+      summary: Get an automatic Snapshot operation status
+      tags:
+      - Node Snapshot Internal
+  /internal/v1/node-snapshots/register:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Captured container identity
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_raids-lab_crater_internal_service.SnapshotRegisterRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotRegistration'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+      security:
+      - Bearer: []
+      summary: Register a node-local automatic Snapshot capture
+      tags:
+      - Node Snapshot Internal
   /metrics:
     get:
       consumes:
@@ -5845,6 +6246,79 @@ paths:
         database
       tags:
       - Resource
+  /v1/admin/snapshot-agents:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotAgentInfo'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+      security:
+      - Bearer: []
+      summary: List node Snapshot Agents as an administrator
+      tags:
+      - Snapshot Admin
+  /v1/admin/snapshots:
+    get:
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size, maximum 100
+        in: query
+        name: pageSize
+        type: integer
+      - description: User ID
+        in: query
+        name: userID
+        type: integer
+      - description: Source job name
+        in: query
+        name: jobName
+        type: string
+      - description: Source node name
+        in: query
+        name: nodeName
+        type: string
+      - description: Build status
+        in: query
+        name: status
+        type: string
+      - description: Stable failure code
+        in: query
+        name: failureCode
+        type: string
+      - description: Created at or after this RFC3339 timestamp
+        in: query
+        name: createdAfter
+        type: string
+      - description: Created at or before this RFC3339 timestamp
+        in: query
+        name: createdBefore
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+      security:
+      - Bearer: []
+      summary: List Snapshot operations as an administrator
+      tags:
+      - Snapshot Admin
   /v1/admin/storage/capabilities:
     get:
       description: Probe storage quota providers and return diagnostics to platform
@@ -10429,11 +10903,19 @@ paths:
       - application/json
       responses:
         "200":
-          description: Success
+          description: Snapshot image link
           schema:
-            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-internal_handler_vcjob_JupyterTokenResp'
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-string'
         "400":
           description: Request parameter error
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+        "404":
+          description: Job not found
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+        "409":
+          description: Job topology or status is unsupported
           schema:
             $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
         "500":
@@ -10443,6 +10925,59 @@ paths:
       security:
       - Bearer: []
       summary: Create a snapshot of the job container
+      tags:
+      - VolcanoJob
+  /v1/vcjobs/{name}/snapshots:
+    get:
+      parameters:
+      - description: Job Name
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotInfo'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+      security:
+      - Bearer: []
+      summary: List Snapshot operations for a job
+      tags:
+      - VolcanoJob
+  /v1/vcjobs/{name}/snapshots/{operationID}:
+    get:
+      parameters:
+      - description: Job Name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: Snapshot operation ID
+        in: path
+        name: operationID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotInfo'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any'
+      security:
+      - Bearer: []
+      summary: Get a Snapshot operation for a job
       tags:
       - VolcanoJob
   /v1/vcjobs/{name}/ssh:

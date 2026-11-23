@@ -34,6 +34,8 @@ func main() {
 		model.Job{},
 		model.Image{},
 		model.Kaniko{},
+		model.SnapshotOperation{},
+		model.SnapshotAgentStatus{},
 		model.Jobtemplate{},
 		model.Alert{},
 		model.AITask{},

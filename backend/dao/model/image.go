@@ -26,6 +26,98 @@ const (
 	EnvdRaw      BuildSource = "EnvdRaw"
 )
 
+type SnapshotTrigger string
+
+const (
+	SnapshotTriggerManual      SnapshotTrigger = "Manual"
+	SnapshotTriggerTaskExit    SnapshotTrigger = "TaskExit"
+	SnapshotTriggerStopAndSave SnapshotTrigger = "StopAndSave"
+)
+
+type SnapshotStage string
+
+const (
+	SnapshotStageCapturing  SnapshotStage = "Capturing"
+	SnapshotStageCaptured   SnapshotStage = "Captured"
+	SnapshotStagePushing    SnapshotStage = "Pushing"
+	SnapshotStageFinalizing SnapshotStage = "Finalizing"
+	SnapshotStageSkipped    SnapshotStage = "Skipped"
+	SnapshotStageCompleted  SnapshotStage = "Completed"
+)
+
+const (
+	snapshotStageCapturingRank = iota + 1
+	snapshotStageCapturedRank
+	snapshotStagePushingRank
+	snapshotStageFinalizingRank
+	snapshotStageCompletedRank
+)
+
+func (s BuildStatus) IsTerminal() bool {
+	return s == BuildJobFinished || s == BuildJobFailed || s == BuildJobCanceled
+}
+
+func CanTransitionSnapshotBuildStatus(current, next BuildStatus) bool {
+	if current == next {
+		return current == BuildJobInitial || current == BuildJobPending || current == BuildJobRunning ||
+			current.IsTerminal()
+	}
+	if current.IsTerminal() {
+		return false
+	}
+	if next.IsTerminal() {
+		return current == BuildJobInitial || current == BuildJobPending || current == BuildJobRunning
+	}
+	switch current {
+	case BuildJobInitial:
+		return next == BuildJobPending || next == BuildJobRunning
+	case BuildJobPending:
+		return next == BuildJobRunning
+	default:
+		return false
+	}
+}
+
+func (s SnapshotStage) CanTransitionTo(next SnapshotStage) bool {
+	if s == next {
+		_, ok := snapshotStageRank(s)
+		return ok || s == SnapshotStageSkipped
+	}
+	if s == SnapshotStageCompleted || s == SnapshotStageSkipped {
+		return false
+	}
+	if next == SnapshotStageSkipped {
+		_, currentKnown := snapshotStageRank(s)
+		return s == "" || currentKnown
+	}
+	nextOrder, nextKnown := snapshotStageRank(next)
+	if !nextKnown {
+		return false
+	}
+	if s == "" {
+		return true
+	}
+	currentOrder, currentKnown := snapshotStageRank(s)
+	return currentKnown && nextOrder > currentOrder
+}
+
+func snapshotStageRank(stage SnapshotStage) (int, bool) {
+	switch stage {
+	case SnapshotStageCapturing:
+		return snapshotStageCapturingRank, true
+	case SnapshotStageCaptured:
+		return snapshotStageCapturedRank, true
+	case SnapshotStagePushing:
+		return snapshotStagePushingRank, true
+	case SnapshotStageFinalizing:
+		return snapshotStageFinalizingRank, true
+	case SnapshotStageCompleted:
+		return snapshotStageCompletedRank, true
+	default:
+		return 0, false
+	}
+}
+
 type ImageShareType string
 
 const (

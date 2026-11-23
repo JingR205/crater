@@ -30,9 +30,7 @@ import (
 	"github.com/raids-lab/crater/pkg/config"
 	"github.com/raids-lab/crater/pkg/constants"
 	"github.com/raids-lab/crater/pkg/crclient"
-	"github.com/raids-lab/crater/pkg/imageregistry"
 	"github.com/raids-lab/crater/pkg/monitor"
-	"github.com/raids-lab/crater/pkg/packer"
 	"github.com/raids-lab/crater/pkg/utils"
 )
 
@@ -42,32 +40,30 @@ func init() {
 }
 
 type VolcanojobMgr struct {
-	name           string
-	client         client.Client
-	config         *rest.Config
-	kubeClient     kubernetes.Interface
-	imagePacker    packer.ImagePackerInterface
-	imageRegistry  imageregistry.ImageRegistryInterface
-	serviceManager crclient.ServiceManagerInterface
-	configService  *service.ConfigService
-	queueQuotaSvc  *service.QueueQuotaService
-	billingService *service.BillingService
-	userBanService *service.UserBanService
+	name            string
+	client          client.Client
+	config          *rest.Config
+	kubeClient      kubernetes.Interface
+	serviceManager  crclient.ServiceManagerInterface
+	configService   *service.ConfigService
+	queueQuotaSvc   *service.QueueQuotaService
+	billingService  *service.BillingService
+	userBanService  *service.UserBanService
+	snapshotService *service.SnapshotService
 }
 
 func NewVolcanojobMgr(conf *handler.RegisterConfig) handler.Manager {
 	return &VolcanojobMgr{
-		name:           "vcjobs",
-		client:         conf.Client,
-		config:         conf.KubeConfig,
-		kubeClient:     conf.KubeClient,
-		imagePacker:    conf.ImagePacker,
-		imageRegistry:  conf.ImageRegistry,
-		serviceManager: conf.ServiceManager,
-		configService:  conf.ConfigService,
-		queueQuotaSvc:  conf.QueueQuotaService,
-		billingService: conf.BillingService,
-		userBanService: conf.UserBanService,
+		name:            "vcjobs",
+		client:          conf.Client,
+		config:          conf.KubeConfig,
+		kubeClient:      conf.KubeClient,
+		serviceManager:  conf.ServiceManager,
+		configService:   conf.ConfigService,
+		queueQuotaSvc:   conf.QueueQuotaService,
+		billingService:  conf.BillingService,
+		userBanService:  conf.UserBanService,
+		snapshotService: conf.SnapshotService,
 	}
 }
 
@@ -101,6 +97,8 @@ func (mgr *VolcanojobMgr) RegisterProtected(g *gin.RouterGroup) {
 
 	// snapshot - 通用作业快照功能，适用于 Jupyter 和 Custom 类型作业
 	g.POST(":name/snapshot", mgr.CreateSnapshot)
+	g.GET(":name/snapshots", mgr.ListSnapshots)
+	g.GET(":name/snapshots/:operationID", mgr.GetSnapshot)
 
 	// jupyter
 	g.POST("jupyter", mgr.CreateJupyterJob)

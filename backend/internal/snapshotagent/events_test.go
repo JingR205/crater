@@ -52,6 +52,16 @@ func (fn captureRunnerFunc) Capture(ctx context.Context, request CaptureRequest)
 	return fn(ctx, request)
 }
 
+type captureProcessorFunc func(context.Context, ExitEvent, *ContainerMetadata) (CaptureResult, error)
+
+func (fn captureProcessorFunc) Process(
+	ctx context.Context,
+	event ExitEvent,
+	metadata *ContainerMetadata,
+) (CaptureResult, error) {
+	return fn(ctx, event, metadata)
+}
+
 func TestDecodeEnvelopeNormalizesLifecycleEvents(t *testing.T) {
 	exitedAt := time.Date(2026, time.November, 17, 1, 2, 3, 0, time.UTC)
 	eventTime := exitedAt.Add(time.Second)
@@ -192,6 +202,47 @@ func TestObserveAgentNeverCallsCaptureAndRedactsIdentifiers(t *testing.T) {
 	}
 }
 
+func TestCaptureDispatchUsesBoundedNonBlockingCandidateQueue(t *testing.T) {
+	classifier, err := NewClassifier(ClassifierConfig{
+		Mode: ModeCapture, WorkspaceNamespace: "crater-workspace",
+	})
+	if err != nil {
+		t.Fatalf("NewClassifier() error = %v", err)
+	}
+	var logs bytes.Buffer
+	agent, err := NewAgent(&AgentConfig{
+		Source: eventSourceFunc(func(context.Context, ...string) (<-chan *EventEnvelope, <-chan error) {
+			return make(chan *EventEnvelope), make(chan error)
+		}),
+		MetadataLoader: metadataLoaderFunc(func(context.Context, string) (ContainerMetadata, error) {
+			return ContainerMetadata{
+				PodNamespace: "crater-workspace", PodName: "pod", PodUID: "pod-uid", ContainerName: "worker",
+			}, nil
+		}),
+		Classifier: classifier,
+		Processor: captureProcessorFunc(func(context.Context, ExitEvent, *ContainerMetadata) (CaptureResult, error) {
+			t.Fatal("capture processor ran without a worker")
+			return CaptureResult{}, nil
+		}),
+		Logger:                 slog.New(slog.NewJSONHandler(&logs, nil)),
+		MaximumPendingCaptures: 1,
+	})
+	if err != nil {
+		t.Fatalf("NewAgent() error = %v", err)
+	}
+	envelope := testEnvelope(t, time.Now(), &eventtypes.TaskExit{
+		ContainerID: "container", ID: "container", ExitStatus: 17, ExitedAt: timestamppb.Now(),
+	})
+	agent.dispatchEnvelope(t.Context(), envelope)
+	agent.dispatchEnvelope(t.Context(), envelope)
+	if len(agent.candidates) != 1 {
+		t.Fatalf("candidate queue length = %d, want 1", len(agent.candidates))
+	}
+	if !strings.Contains(logs.String(), "Snapshot candidate queue is full") {
+		t.Fatalf("queue-full log missing: %s", logs.String())
+	}
+}
+
 func TestAgentReconnectBackoffIsBounded(t *testing.T) {
 	classifier, err := NewClassifier(ClassifierConfig{
 		Mode: ModeObserve, WorkspaceNamespace: "crater-workspace",
@@ -287,6 +338,13 @@ func TestAgentReconnectsWhenEventChannelCloses(t *testing.T) {
 	}
 	if subscribeCalls != 2 {
 		t.Fatalf("Subscribe() calls = %d, want 2", subscribeCalls)
+	}
+}
+
+func TestNextBackoffAvoidsDurationOverflow(t *testing.T) {
+	maximum := time.Duration(1<<63 - 1)
+	if got := nextBackoff(maximum-1, maximum); got != maximum {
+		t.Fatalf("nextBackoff() = %v, want %v", got, maximum)
 	}
 }
 

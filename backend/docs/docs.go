@@ -242,6 +242,164 @@ const docTemplate = `{
                 }
             }
         },
+        "/internal/v1/node-snapshot-agents/{nodeName}/heartbeat": {
+            "put": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Node Snapshot Internal"
+                ],
+                "summary": "Record a node Snapshot Agent heartbeat",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Kubernetes node name",
+                        "name": "nodeName",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Agent identity",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotAgentHeartbeatAcknowledgement"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/node-snapshots/register": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Node Snapshot Internal"
+                ],
+                "summary": "Register a node-local automatic Snapshot capture",
+                "parameters": [
+                    {
+                        "description": "Captured container identity",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotRegisterRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotRegistration"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/node-snapshots/{operationID}": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Node Snapshot Internal"
+                ],
+                "summary": "Get an automatic Snapshot operation status",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Snapshot operation ID",
+                        "name": "operationID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotOperationStatus"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    }
+                }
+            }
+        },
         "/metrics": {
             "get": {
                 "security": [
@@ -3329,6 +3487,122 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Other errors",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/admin/snapshot-agents": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Snapshot Admin"
+                ],
+                "summary": "List node Snapshot Agents as an administrator",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotAgentInfo"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/admin/snapshots": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Snapshot Admin"
+                ],
+                "summary": "List Snapshot operations as an administrator",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, maximum 100",
+                        "name": "pageSize",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "userID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Source job name",
+                        "name": "jobName",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Source node name",
+                        "name": "nodeName",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Build status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Stable failure code",
+                        "name": "failureCode",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Created at or after this RFC3339 timestamp",
+                        "name": "createdAfter",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Created at or before this RFC3339 timestamp",
+                        "name": "createdBefore",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
                         }
@@ -11272,9 +11546,9 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "Success",
+                        "description": "Snapshot image link",
                         "schema": {
-                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-internal_handler_vcjob_JupyterTokenResp"
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-string"
                         }
                     },
                     "400": {
@@ -11283,8 +11557,105 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
                         }
                     },
+                    "404": {
+                        "description": "Job not found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    },
+                    "409": {
+                        "description": "Job topology or status is unsupported",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    },
                     "500": {
                         "description": "Other errors",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/vcjobs/{name}/snapshots": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "VolcanoJob"
+                ],
+                "summary": "List Snapshot operations for a job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job Name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotInfo"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/vcjobs/{name}/snapshots/{operationID}": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "VolcanoJob"
+                ],
+                "summary": "Get a Snapshot operation for a job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job Name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Snapshot operation ID",
+                        "name": "operationID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotInfo"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
                         }
@@ -11621,6 +11992,25 @@ const docTemplate = `{
                 "EnvdRaw"
             ]
         },
+        "github_com_raids-lab_crater_dao_model.BuildStatus": {
+            "type": "string",
+            "enum": [
+                "Initial",
+                "Pending",
+                "Running",
+                "Finished",
+                "Failed",
+                "Canceled"
+            ],
+            "x-enum-varnames": [
+                "BuildJobInitial",
+                "BuildJobPending",
+                "BuildJobRunning",
+                "BuildJobFinished",
+                "BuildJobFailed",
+                "BuildJobCanceled"
+            ]
+        },
         "github_com_raids-lab_crater_dao_model.CraterResourceType": {
             "type": "string",
             "enum": [
@@ -11845,6 +12235,38 @@ const docTemplate = `{
                 "RoleGuest",
                 "RoleUser",
                 "RoleAdmin"
+            ]
+        },
+        "github_com_raids-lab_crater_dao_model.SnapshotStage": {
+            "type": "string",
+            "enum": [
+                "Capturing",
+                "Captured",
+                "Pushing",
+                "Finalizing",
+                "Skipped",
+                "Completed"
+            ],
+            "x-enum-varnames": [
+                "SnapshotStageCapturing",
+                "SnapshotStageCaptured",
+                "SnapshotStagePushing",
+                "SnapshotStageFinalizing",
+                "SnapshotStageSkipped",
+                "SnapshotStageCompleted"
+            ]
+        },
+        "github_com_raids-lab_crater_dao_model.SnapshotTrigger": {
+            "type": "string",
+            "enum": [
+                "Manual",
+                "TaskExit",
+                "StopAndSave"
+            ],
+            "x-enum-varnames": [
+                "SnapshotTriggerManual",
+                "SnapshotTriggerTaskExit",
+                "SnapshotTriggerStopAndSave"
             ]
         },
         "github_com_raids-lab_crater_dao_model.Status": {
@@ -12331,6 +12753,42 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotAgentInfo": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "依然保持 int (ErrorCode) 类型",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentInfo"
+                    }
+                },
+                "msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotInfo": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "依然保持 int (ErrorCode) 类型",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotInfo"
+                    }
+                },
+                "msg": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_pkg_crclient_Pod": {
             "type": "object",
             "properties": {
@@ -12568,6 +13026,81 @@ const docTemplate = `{
                 },
                 "data": {
                     "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.ResourceLimitCheckResult"
+                },
+                "msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotAgentHeartbeatAcknowledgement": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "依然保持 int (ErrorCode) 类型",
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatAcknowledgement"
+                },
+                "msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotInfo": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "依然保持 int (ErrorCode) 类型",
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotInfo"
+                },
+                "msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotOperationStatus": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "依然保持 int (ErrorCode) 类型",
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotOperationStatus"
+                },
+                "msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotPage": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "依然保持 int (ErrorCode) 类型",
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotPage"
+                },
+                "msg": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotRegistration": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "依然保持 int (ErrorCode) 类型",
+                    "type": "integer"
+                },
+                "data": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotRegistration"
                 },
                 "msg": {
                     "type": "string"
@@ -13370,6 +13903,276 @@ const docTemplate = `{
                 },
                 "used": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotAction": {
+            "type": "string",
+            "enum": [
+                "queued",
+                "discard",
+                "already_finished",
+                "retry"
+            ],
+            "x-enum-varnames": [
+                "SnapshotActionQueued",
+                "SnapshotActionDiscard",
+                "SnapshotActionAlreadyFinished",
+                "SnapshotActionRetry"
+            ]
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatAcknowledgement": {
+            "type": "object",
+            "properties": {
+                "heartbeatIntervalSeconds": {
+                    "type": "integer"
+                },
+                "lastHeartbeatAt": {
+                    "type": "string"
+                },
+                "offlineAfterSeconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatRequest": {
+            "type": "object",
+            "required": [
+                "agentVersion",
+                "mode"
+            ],
+            "properties": {
+                "agentVersion": {
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "observe",
+                        "capture"
+                    ]
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotAgentInfo": {
+            "type": "object",
+            "properties": {
+                "agentVersion": {
+                    "type": "string"
+                },
+                "lastHeartbeatAt": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "nodeName": {
+                    "type": "string"
+                },
+                "online": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotInfo": {
+            "type": "object",
+            "properties": {
+                "capturedAt": {
+                    "type": "string"
+                },
+                "completedAt": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "exitCode": {
+                    "type": "integer"
+                },
+                "failureCode": {
+                    "type": "string"
+                },
+                "failureMessage": {
+                    "type": "string"
+                },
+                "imageDigest": {
+                    "type": "string"
+                },
+                "imageLink": {
+                    "type": "string"
+                },
+                "operationID": {
+                    "type": "string"
+                },
+                "pushAttempts": {
+                    "type": "integer"
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "sourceContainerName": {
+                    "type": "string"
+                },
+                "sourceJobName": {
+                    "type": "string"
+                },
+                "sourceJobType": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_dao_model.JobType"
+                },
+                "sourceNodeName": {
+                    "type": "string"
+                },
+                "sourcePodName": {
+                    "type": "string"
+                },
+                "stage": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_dao_model.SnapshotStage"
+                },
+                "status": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_dao_model.BuildStatus"
+                },
+                "terminationReason": {
+                    "type": "string"
+                },
+                "trigger": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_dao_model.SnapshotTrigger"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "userID": {
+                    "type": "integer"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotOperationStatus": {
+            "type": "object",
+            "properties": {
+                "canDeleteLocal": {
+                    "type": "boolean"
+                },
+                "operationID": {
+                    "type": "string"
+                },
+                "retryAfterSeconds": {
+                    "type": "integer"
+                },
+                "stage": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_dao_model.SnapshotStage"
+                },
+                "status": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_dao_model.BuildStatus"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotInfo"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotRegisterRequest": {
+            "type": "object",
+            "required": [
+                "capturedAt",
+                "containerIDHash",
+                "containerName",
+                "exitedAt",
+                "idempotencyKey",
+                "localReference",
+                "namespace",
+                "nodeName",
+                "podName",
+                "podUID"
+            ],
+            "properties": {
+                "agentVersion": {
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "capturedAt": {
+                    "type": "string"
+                },
+                "containerIDHash": {
+                    "type": "string"
+                },
+                "containerName": {
+                    "type": "string",
+                    "maxLength": 63
+                },
+                "exitCode": {
+                    "type": "integer"
+                },
+                "exitedAt": {
+                    "type": "string"
+                },
+                "idempotencyKey": {
+                    "type": "string"
+                },
+                "localReference": {
+                    "type": "string",
+                    "maxLength": 512
+                },
+                "namespace": {
+                    "type": "string",
+                    "maxLength": 63
+                },
+                "nodeName": {
+                    "type": "string",
+                    "maxLength": 253
+                },
+                "observedReason": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "podName": {
+                    "type": "string",
+                    "maxLength": 253
+                },
+                "podUID": {
+                    "type": "string",
+                    "maxLength": 64
+                }
+            }
+        },
+        "github_com_raids-lab_crater_internal_service.SnapshotRegistration": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAction"
+                },
+                "localRetentionSeconds": {
+                    "type": "integer"
+                },
+                "operationID": {
+                    "type": "string"
+                },
+                "retryAfterSeconds": {
+                    "type": "integer"
+                },
+                "stage": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_dao_model.SnapshotStage"
+                },
+                "status": {
+                    "$ref": "#/definitions/github_com_raids-lab_crater_dao_model.BuildStatus"
                 }
             }
         },

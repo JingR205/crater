@@ -35,18 +35,33 @@ type BuildKitReq struct {
 }
 
 type SnapshotReq struct {
-	UserID        uint
-	IsAdmin       bool
-	Namespace     string
-	PodName       string
-	ContainerName string
-	Description   string
-	NodeName      string
-	Registry      *ImageRegistrySecret // If nil, use default registry
-	ImageLink     string
-	BuildSource   model.BuildSource
+	UserID                uint
+	IsAdmin               bool
+	Namespace             string
+	PodName               string
+	ContainerName         string
+	Description           string
+	NodeName              string
+	Registry              *ImageRegistrySecret // If nil, use default registry
+	ImageLink             string
+	BuildSource           model.BuildSource
+	SourceJobName         string
+	SourceJobUID          string
+	SourceJobType         model.JobType
+	SourcePodUID          string
+	SourceContainerIDHash string
+	Trigger               model.SnapshotTrigger
 	// Tolerations to apply to the snapshot job's PodSpec. Optional.
 	Tolerations []corev1.Toleration
+}
+
+type SnapshotPushReq struct {
+	UserID         uint
+	ImagePackName  string
+	NodeName       string
+	LocalReference string
+	ImageLink      string
+	Tolerations    []corev1.Toleration
 }
 
 type EnvdReq struct {
@@ -67,6 +82,7 @@ type EnvdReq struct {
 type ImagePackerInterface interface {
 	CreateFromDockerfile(ctx context.Context, data *BuildKitReq) error
 	CreateFromSnapshot(ctx context.Context, data *SnapshotReq) error
+	CreateSnapshotPush(ctx context.Context, data *SnapshotPushReq) error
 	CreateFromEnvd(ctx context.Context, data *EnvdReq) error
 	DeleteJob(ctx context.Context, jobName, ns string) error
 }
@@ -96,14 +112,24 @@ const (
 	// cpuRequest    = "1"
 	// memoryRequest = "2Gi"
 
-	AnnotationKeyUserID      = "build-data/UserID"      // 用户名ID
-	AnnotationKeyImageLink   = "build-data/ImageLink"   // 镜像链接
-	AnnotationKeyScript      = "build-data/Script"      // 镜像构建脚本（Dockerfile or Envd 类型）
-	AnnotationKeyDescription = "build-data/Description" // 镜像描述
-	AnnotationKeyTags        = "build-data/Tags"        // 镜像标签
-	AnnotationKeySource      = "build-data/Source"      // 镜像构建来源
-	AnnotationKeyTemplate    = "build-data/Template"    // 镜像模板（提交表单转化为Json格式）
-	AnnotationKeyArchs       = "build-data/Archs"       // 镜像架构
+	AnnotationKeyUserID                = "build-data/UserID"      // 用户名ID
+	AnnotationKeyImageLink             = "build-data/ImageLink"   // 镜像链接
+	AnnotationKeyScript                = "build-data/Script"      // 镜像构建脚本（Dockerfile or Envd 类型）
+	AnnotationKeyDescription           = "build-data/Description" // 镜像描述
+	AnnotationKeyTags                  = "build-data/Tags"        // 镜像标签
+	AnnotationKeySource                = "build-data/Source"      // 镜像构建来源
+	AnnotationKeyTemplate              = "build-data/Template"    // 镜像模板（提交表单转化为Json格式）
+	AnnotationKeyArchs                 = "build-data/Archs"       // 镜像架构
+	AnnotationKeySourceJobName         = "build-data/SourceJobName"
+	AnnotationKeySourceJobUID          = "build-data/SourceJobUID"
+	AnnotationKeySourceJobType         = "build-data/SourceJobType"
+	AnnotationKeySourcePodName         = "build-data/SourcePodName"
+	AnnotationKeySourcePodUID          = "build-data/SourcePodUID"
+	AnnotationKeySourceContainerName   = "build-data/SourceContainerName"
+	AnnotationKeySourceContainerIDHash = "build-data/SourceContainerIDHash"
+	AnnotationKeySourceNodeName        = "build-data/SourceNodeName"
+	AnnotationKeySnapshotTrigger       = "build-data/SnapshotTrigger"
+	AnnotationKeySnapshotStage         = "build-data/SnapshotStage"
 )
 
 func GetImagePackerMgr(cli client.Client) ImagePackerInterface {

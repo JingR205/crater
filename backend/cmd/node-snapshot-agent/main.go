@@ -18,72 +18,127 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/signal"
+	"path"
+	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sync/errgroup"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/raids-lab/crater/internal/snapshotagent"
 )
 
 const (
-	defaultContainerdSocket    = "/run/containerd/containerd.sock"
-	defaultContainerdNamespace = "k8s.io"
-	defaultWorkspaceNamespace  = "crater-workspace"
-	defaultNerdctlDataRoot     = "/tmp/nerdctl"
-	defaultCaptureTimeout      = 2 * time.Minute
-	defaultInitialBackoff      = time.Second
-	defaultMaximumBackoff      = 30 * time.Second
+	defaultContainerdSocket      = "/run/containerd/containerd.sock"
+	defaultContainerdNamespace   = "k8s.io"
+	defaultWorkspaceNamespace    = "crater-workspace"
+	defaultNerdctlDataRoot       = "/tmp/nerdctl"
+	defaultStateDirectory        = "/var/lib/crater-snapshot-agent"
+	defaultTokenFile             = "/var/run/secrets/crater-snapshot-agent/token" //nolint:gosec // Mounted file path, not a credential.
+	defaultCaptureTimeout        = 2 * time.Minute
+	defaultInitialBackoff        = time.Second
+	defaultMaximumBackoff        = 30 * time.Second
+	defaultBackendTimeout        = 10 * time.Second
+	defaultQueuePollInterval     = 2 * time.Second
+	defaultHeartbeatInterval     = 30 * time.Second
+	defaultLocalRetention        = time.Hour
+	defaultPodTombstoneRetention = 5 * time.Minute
+	defaultMaximumQueueItems     = 10
+	defaultMaxSnapshotSizeGiB    = int64(40)
+	defaultMinFreeDiskGiB        = int64(10)
+	defaultSnapshotFilesystem    = "/"
+	defaultPushAttempts          = 3
+	maximumTokenFileBytes        = 4096
+	bytesPerGiB                  = int64(1 << 30)
 )
 
+// AgentVersion is injected by the build and reported only to the internal Backend API.
+var AgentVersion = "development"
+
 type options struct {
-	mode                 string
-	containerdSocket     string
-	containerdNamespace  string
-	workspaceNamespace   string
-	allowedPodUID        string
-	allowedContainerName string
-	nerdctlBinary        string
-	nerdctlDataRoot      string
-	captureTimeout       time.Duration
-	initialBackoff       time.Duration
-	maximumBackoff       time.Duration
+	mode                  string
+	containerdSocket      string
+	containerdNamespace   string
+	workspaceNamespace    string
+	nodeName              string
+	allowedPodUID         string
+	allowedContainerName  string
+	nerdctlBinary         string
+	nerdctlDataRoot       string
+	captureTimeout        time.Duration
+	initialBackoff        time.Duration
+	maximumBackoff        time.Duration
+	backendURL            string
+	backendTokenFile      string
+	backendTimeout        time.Duration
+	stateDirectory        string
+	maximumQueueItems     int
+	queuePollInterval     time.Duration
+	heartbeatInterval     time.Duration
+	localRetention        time.Duration
+	podTombstoneRetention time.Duration
+	maxSnapshotSizeGiB    int64
+	minFreeDiskGiB        int64
+	snapshotFilesystem    string
+}
+
+type pushOptions struct {
+	containerdSocket    string
+	containerdNamespace string
+	nerdctlBinary       string
+	nerdctlDataRoot     string
+	localReference      string
+	remoteReference     string
+	timeout             time.Duration
+	maxAttempts         int
+	initialBackoff      time.Duration
 }
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(logger); err != nil {
+	if err := run(logger, os.Args[1:]); err != nil {
 		logger.Error("node snapshot agent stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(logger *slog.Logger) error {
-	config := parseFlags()
+func run(logger *slog.Logger, args []string) error {
+	if len(args) > 0 && args[0] == "push" {
+		return runPush(logger, args[1:])
+	}
+	return runAgent(logger, args)
+}
+
+func runAgent(logger *slog.Logger, args []string) error {
+	config, err := parseAgentFlags(args)
+	if err != nil {
+		return err
+	}
 	mode, err := snapshotagent.ParseMode(config.mode)
 	if err != nil {
 		return err
 	}
 	classifier, err := snapshotagent.NewClassifier(snapshotagent.ClassifierConfig{
-		Mode:                 mode,
-		WorkspaceNamespace:   config.workspaceNamespace,
-		AllowedPodUID:        config.allowedPodUID,
-		AllowedContainerName: config.allowedContainerName,
+		Mode: mode, WorkspaceNamespace: config.workspaceNamespace,
+		AllowedPodUID: config.allowedPodUID, AllowedContainerName: config.allowedContainerName,
 	})
 	if err != nil {
 		return fmt.Errorf("configure event classifier: %w", err)
 	}
 
-	var capturer snapshotagent.CaptureRunner
+	var capturer *snapshotagent.Capturer
 	if mode == snapshotagent.ModeCapture {
 		capturer, err = snapshotagent.NewCapturer(&snapshotagent.CapturerConfig{
-			Runner:           snapshotagent.NewExecCommandRunner(0),
-			NerdctlBinary:    config.nerdctlBinary,
-			ContainerdSocket: config.containerdSocket,
-			NerdctlDataRoot:  config.nerdctlDataRoot,
-			RuntimeNamespace: config.containerdNamespace,
-			Timeout:          config.captureTimeout,
+			Runner: snapshotagent.NewExecCommandRunner(0), NerdctlBinary: config.nerdctlBinary,
+			ContainerdSocket: config.containerdSocket, NerdctlDataRoot: config.nerdctlDataRoot,
+			RuntimeNamespace: config.containerdNamespace, Timeout: config.captureTimeout,
 		})
 		if err != nil {
 			return fmt.Errorf("configure local capture: %w", err)
@@ -94,46 +149,297 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("create containerd API client: %w", err)
 	}
-	defer func() {
-		_ = runtimeClient.Close()
-	}()
+	defer func() { _ = runtimeClient.Close() }()
+
+	baseContext, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	group, groupContext := errgroup.WithContext(baseContext)
+
+	backendClient, heartbeat, err := configureBackendIntegration(&config, mode, logger)
+	if err != nil {
+		return err
+	}
+	processor, coordinator, err := configureCaptureMode(
+		groupContext, logger, &config, mode, capturer, backendClient, runtimeClient,
+	)
+	if err != nil {
+		return err
+	}
 
 	agent, err := snapshotagent.NewAgent(&snapshotagent.AgentConfig{
-		Source:         runtimeClient,
-		MetadataLoader: runtimeClient,
-		Classifier:     classifier,
-		Capturer:       capturer,
-		Logger:         logger,
-		InitialBackoff: config.initialBackoff,
-		MaximumBackoff: config.maximumBackoff,
+		Source: runtimeClient, MetadataLoader: runtimeClient, Classifier: classifier,
+		Capturer: capturer, Processor: processor, Logger: logger,
+		InitialBackoff: config.initialBackoff, MaximumBackoff: config.maximumBackoff,
+		MaximumPendingCaptures: config.maximumQueueItems,
 	})
 	if err != nil {
 		return fmt.Errorf("configure snapshot agent: %w", err)
 	}
-
-	baseContext, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	logger.Info("node snapshot agent starting",
 		"mode", mode,
 		"runtime_namespace", config.containerdNamespace,
 		"workspace_namespace", config.workspaceNamespace,
+		"automatic", coordinator != nil,
 	)
-	return agent.Run(baseContext)
+	group.Go(func() error { return agent.Run(groupContext) })
+	if coordinator != nil {
+		group.Go(func() error { return coordinator.Run(groupContext) })
+	}
+	if heartbeat != nil {
+		group.Go(func() error { return heartbeat.Run(groupContext) })
+	}
+	return group.Wait()
 }
 
-func parseFlags() options {
+func configureBackendIntegration(
+	config *options,
+	mode snapshotagent.Mode,
+	logger *slog.Logger,
+) (*snapshotagent.HTTPBackendClient, *snapshotagent.HeartbeatReporter, error) {
+	backendClient, err := configureBackendClient(config)
+	if err != nil || backendClient == nil {
+		return backendClient, nil, err
+	}
+	heartbeat, err := snapshotagent.NewHeartbeatReporter(&snapshotagent.HeartbeatReporterConfig{
+		Backend: backendClient, NodeName: config.nodeName, AgentVersion: AgentVersion,
+		Mode: mode, Interval: config.heartbeatInterval, Logger: logger,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure Snapshot Agent heartbeat: %w", err)
+	}
+	return backendClient, heartbeat, nil
+}
+
+func configureCaptureMode(
+	ctx context.Context,
+	logger *slog.Logger,
+	config *options,
+	mode snapshotagent.Mode,
+	capturer *snapshotagent.Capturer,
+	backendClient *snapshotagent.HTTPBackendClient,
+	runtimeClient *snapshotagent.RuntimeClient,
+) (snapshotagent.CaptureProcessor, *snapshotagent.QueueCoordinator, error) {
+	if mode != snapshotagent.ModeCapture {
+		return nil, nil, nil
+	}
+	if backendClient != nil {
+		return configureAutomaticCapture(ctx, logger, config, capturer, backendClient, runtimeClient)
+	}
+	if config.allowedPodUID == "" || config.allowedContainerName == "" {
+		return nil, nil, fmt.Errorf(
+			"capture mode requires a Backend URL or an exact Pod UID and container name allowlist",
+		)
+	}
+	return nil, nil, nil
+}
+
+func configureBackendClient(config *options) (*snapshotagent.HTTPBackendClient, error) {
+	if strings.TrimSpace(config.backendURL) == "" {
+		return nil, nil
+	}
+	if strings.TrimSpace(config.nodeName) == "" {
+		return nil, fmt.Errorf("snapshot Backend integration requires NODE_NAME or --node-name")
+	}
+	token, err := readTokenFile(config.backendTokenFile)
+	if err != nil {
+		return nil, err
+	}
+	backendClient, err := snapshotagent.NewHTTPBackendClient(
+		config.backendURL,
+		token,
+		config.backendTimeout,
+		nil,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("configure Snapshot Backend client: %w", err)
+	}
+	return backendClient, nil
+}
+
+func configureAutomaticCapture(
+	ctx context.Context,
+	logger *slog.Logger,
+	config *options,
+	capturer *snapshotagent.Capturer,
+	backendClient *snapshotagent.HTTPBackendClient,
+	runtimeClient *snapshotagent.RuntimeClient,
+) (snapshotagent.CaptureProcessor, *snapshotagent.QueueCoordinator, error) {
+	if strings.TrimSpace(config.nodeName) == "" {
+		return nil, nil, fmt.Errorf("automatic capture requires NODE_NAME or --node-name")
+	}
+	queue, err := snapshotagent.NewFileQueue(config.stateDirectory, config.maximumQueueItems)
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure durable Snapshot queue: %w", err)
+	}
+	inClusterConfig, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, nil, fmt.Errorf("load in-cluster Pod cache config: %w", err)
+	}
+	kubeClient, err := kubernetes.NewForConfig(inClusterConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create Pod cache client: %w", err)
+	}
+	podCache, err := snapshotagent.NewPodCache(&snapshotagent.PodCacheConfig{
+		Client: kubeClient, NodeName: config.nodeName, WorkspaceNamespace: config.workspaceNamespace,
+		TombstoneRetention: config.podTombstoneRetention,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure Pod cache: %w", err)
+	}
+	if err := podCache.Start(ctx); err != nil {
+		return nil, nil, fmt.Errorf("start Pod cache: %w", err)
+	}
+	maxSnapshotBytes, err := gibibytes(config.maxSnapshotSizeGiB)
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure maximum Snapshot size: %w", err)
+	}
+	minFreeDiskBytes, err := gibibytes(config.minFreeDiskGiB)
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure minimum free disk: %w", err)
+	}
+	resourceGuard, err := snapshotagent.NewLocalCaptureResourceGuard(&snapshotagent.CaptureResourceGuardConfig{
+		UsageReader: runtimeClient, SpaceReader: snapshotagent.NewFilesystemSpaceReader(),
+		FilesystemPath:   config.snapshotFilesystem,
+		MaxSnapshotBytes: maxSnapshotBytes, MinFreeDiskBytes: minFreeDiskBytes,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure Snapshot resource policy: %w", err)
+	}
+	coordinator, err := snapshotagent.NewQueueCoordinator(&snapshotagent.QueueCoordinatorConfig{
+		Queue: queue, Backend: backendClient, Cleaner: capturer, Inventory: capturer,
+		Logger: logger, PollInterval: config.queuePollInterval,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure Snapshot queue coordinator: %w", err)
+	}
+	if err := coordinator.ReconcileLocalImages(ctx); err != nil {
+		return nil, nil, fmt.Errorf("reconcile local Snapshot images: %w", err)
+	}
+	processor, err := snapshotagent.NewQueuedCaptureProcessor(&snapshotagent.QueuedCaptureProcessorConfig{
+		NodeName: config.nodeName, AgentVersion: AgentVersion, LocalRetention: config.localRetention,
+		Capturer: capturer, Cleaner: capturer, Eligibility: podCache, Resources: resourceGuard,
+		Queue: queue, Wake: coordinator.Wake,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure queued capture: %w", err)
+	}
+	return processor, coordinator, nil
+}
+
+func runPush(logger *slog.Logger, args []string) error {
+	config, err := parsePushFlags(args)
+	if err != nil {
+		return err
+	}
+	pusher, err := snapshotagent.NewPusher(&snapshotagent.PusherConfig{
+		Runner: snapshotagent.NewExecCommandRunner(0), NerdctlBinary: config.nerdctlBinary,
+		ContainerdSocket: config.containerdSocket, NerdctlDataRoot: config.nerdctlDataRoot,
+		RuntimeNamespace: config.containerdNamespace, Timeout: config.timeout,
+		MaxAttempts: config.maxAttempts, InitialBackoff: config.initialBackoff,
+	})
+	if err != nil {
+		return fmt.Errorf("configure Snapshot push: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := pusher.Push(ctx, config.localReference, config.remoteReference); err != nil {
+		return err
+	}
+	logger.Info("Snapshot image pushed")
+	return nil
+}
+
+func parseAgentFlags(args []string) (options, error) {
 	config := options{}
-	flag.StringVar(&config.mode, "mode", string(snapshotagent.ModeObserve), "agent mode: observe or capture")
-	flag.StringVar(&config.containerdSocket, "containerd-socket", defaultContainerdSocket, "containerd socket path")
-	flag.StringVar(&config.containerdNamespace, "containerd-namespace", defaultContainerdNamespace, "containerd namespace")
-	flag.StringVar(&config.workspaceNamespace, "workspace-namespace", defaultWorkspaceNamespace, "eligible Kubernetes namespace")
-	flag.StringVar(&config.allowedPodUID, "allow-pod-uid", "", "exact Pod UID allowed in capture mode")
-	flag.StringVar(&config.allowedContainerName, "allow-container-name", "", "exact container name allowed in capture mode")
-	flag.StringVar(&config.nerdctlBinary, "nerdctl-binary", "nerdctl", "nerdctl binary or absolute path")
-	flag.StringVar(&config.nerdctlDataRoot, "nerdctl-data-root", defaultNerdctlDataRoot, "absolute writable directory for nerdctl state")
-	flag.DurationVar(&config.captureTimeout, "capture-timeout", defaultCaptureTimeout, "maximum duration of one local commit")
-	flag.DurationVar(&config.initialBackoff, "initial-backoff", defaultInitialBackoff, "initial containerd reconnect delay")
-	flag.DurationVar(&config.maximumBackoff, "maximum-backoff", defaultMaximumBackoff, "maximum containerd reconnect delay")
-	flag.Parse()
-	return config
+	flags := flag.NewFlagSet("node-snapshot-agent", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&config.mode, "mode", string(snapshotagent.ModeObserve), "agent mode: observe or capture")
+	flags.StringVar(&config.containerdSocket, "containerd-socket", defaultContainerdSocket, "containerd socket path")
+	flags.StringVar(&config.containerdNamespace, "containerd-namespace", defaultContainerdNamespace, "containerd namespace")
+	flags.StringVar(&config.workspaceNamespace, "workspace-namespace", defaultWorkspaceNamespace, "eligible Kubernetes namespace")
+	flags.StringVar(&config.nodeName, "node-name", os.Getenv("NODE_NAME"), "current Kubernetes node name")
+	flags.StringVar(&config.allowedPodUID, "allow-pod-uid", "", "optional exact Pod UID capture constraint")
+	flags.StringVar(&config.allowedContainerName, "allow-container-name", "", "optional exact container name constraint")
+	flags.StringVar(&config.nerdctlBinary, "nerdctl-binary", "nerdctl", "nerdctl binary or absolute path")
+	flags.StringVar(&config.nerdctlDataRoot, "nerdctl-data-root", defaultNerdctlDataRoot, "absolute writable directory for nerdctl state")
+	flags.DurationVar(&config.captureTimeout, "capture-timeout", defaultCaptureTimeout, "maximum duration of one local command")
+	flags.DurationVar(&config.initialBackoff, "initial-backoff", defaultInitialBackoff, "initial containerd reconnect delay")
+	flags.DurationVar(&config.maximumBackoff, "maximum-backoff", defaultMaximumBackoff, "maximum containerd reconnect delay")
+	flags.StringVar(&config.backendURL, "backend-url", os.Getenv("CRATER_SNAPSHOT_BACKEND_URL"), "internal Backend API base URL")
+	flags.StringVar(&config.backendTokenFile, "backend-token-file", defaultTokenFile, "file containing the internal Backend token")
+	flags.DurationVar(&config.backendTimeout, "backend-timeout", defaultBackendTimeout, "timeout for one Backend request")
+	flags.StringVar(&config.stateDirectory, "state-directory", defaultStateDirectory, "durable local queue directory")
+	flags.IntVar(&config.maximumQueueItems, "max-queued-captures", defaultMaximumQueueItems, "maximum durable local captures")
+	flags.DurationVar(&config.queuePollInterval, "queue-poll-interval", defaultQueuePollInterval, "Backend coordination interval")
+	flags.DurationVar(&config.heartbeatInterval, "heartbeat-interval", defaultHeartbeatInterval, "Agent heartbeat interval")
+	flags.DurationVar(&config.localRetention, "local-retention", defaultLocalRetention, "maximum unconfirmed local retention")
+	flags.DurationVar(&config.podTombstoneRetention, "pod-tombstone-retention", defaultPodTombstoneRetention, "deleted Pod cache retention")
+	flags.Int64Var(&config.maxSnapshotSizeGiB, "max-snapshot-size-gib", defaultMaxSnapshotSizeGiB, "maximum writable-layer size in GiB")
+	flags.Int64Var(&config.minFreeDiskGiB, "min-free-disk-gib", defaultMinFreeDiskGiB, "minimum free disk reserve after capture in GiB")
+	flags.StringVar(&config.snapshotFilesystem, "snapshot-filesystem", defaultSnapshotFilesystem, "filesystem path used for free-space checks")
+	if err := flags.Parse(args); err != nil {
+		return options{}, fmt.Errorf("parse Agent flags: %w", err)
+	}
+	if flags.NArg() != 0 {
+		return options{}, fmt.Errorf("unexpected Agent arguments")
+	}
+	if config.heartbeatInterval <= 0 {
+		return options{}, fmt.Errorf("heartbeat interval must be positive")
+	}
+	if _, err := gibibytes(config.maxSnapshotSizeGiB); err != nil {
+		return options{}, fmt.Errorf("maximum Snapshot size: %w", err)
+	}
+	if _, err := gibibytes(config.minFreeDiskGiB); err != nil {
+		return options{}, fmt.Errorf("minimum free disk: %w", err)
+	}
+	config.snapshotFilesystem = path.Clean(strings.TrimSpace(config.snapshotFilesystem))
+	if !path.IsAbs(config.snapshotFilesystem) {
+		return options{}, fmt.Errorf("snapshot filesystem path must be absolute")
+	}
+	return config, nil
+}
+
+func gibibytes(value int64) (int64, error) {
+	if value <= 0 || value > math.MaxInt64/bytesPerGiB {
+		return 0, fmt.Errorf("GiB value is outside the supported range")
+	}
+	return value * bytesPerGiB, nil
+}
+
+func parsePushFlags(args []string) (pushOptions, error) {
+	config := pushOptions{}
+	flags := flag.NewFlagSet("node-snapshot-agent push", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&config.containerdSocket, "containerd-socket", defaultContainerdSocket, "containerd socket path")
+	flags.StringVar(&config.containerdNamespace, "containerd-namespace", defaultContainerdNamespace, "containerd namespace")
+	flags.StringVar(&config.nerdctlBinary, "nerdctl-binary", "nerdctl", "nerdctl binary or absolute path")
+	flags.StringVar(&config.nerdctlDataRoot, "nerdctl-data-root", defaultNerdctlDataRoot, "absolute writable directory for nerdctl state")
+	flags.StringVar(&config.localReference, "local-reference", "", "exact node-local Snapshot reference")
+	flags.StringVar(&config.remoteReference, "remote-reference", "", "exact target registry reference")
+	flags.DurationVar(&config.timeout, "timeout", defaultCaptureTimeout, "timeout for one nerdctl command")
+	flags.IntVar(&config.maxAttempts, "max-attempts", defaultPushAttempts, "maximum registry push attempts")
+	flags.DurationVar(&config.initialBackoff, "initial-backoff", defaultInitialBackoff, "initial push retry delay")
+	if err := flags.Parse(args); err != nil {
+		return pushOptions{}, fmt.Errorf("parse push flags: %w", err)
+	}
+	if flags.NArg() != 0 {
+		return pushOptions{}, fmt.Errorf("unexpected push arguments")
+	}
+	return config, nil
+}
+
+func readTokenFile(filePath string) (string, error) {
+	file, err := os.Open(strings.TrimSpace(filePath))
+	if err != nil {
+		return "", fmt.Errorf("open Snapshot Backend token file: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maximumTokenFileBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read Snapshot Backend token file: %w", err)
+	}
+	if len(data) > maximumTokenFileBytes {
+		return "", fmt.Errorf("snapshot Backend token file exceeds size limit")
+	}
+	return strings.TrimSpace(string(data)), nil
 }

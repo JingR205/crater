@@ -11,6 +11,7 @@ SNAPSHOT_AGENT_NERDCTL_VERSION := 2.1.2
 SNAPSHOT_AGENT_NERDCTL_ARCHIVE_SHA256 := 1a08c35d16a0db0b4ac298adb8e4dab4293803d492cbba7aaf862a48a04c463d
 SNAPSHOT_AGENT_NERDCTL_LICENSE_SHA256 := cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 SNAPSHOT_AGENT_NERDCTL_NOTICE_SHA256 := ff833970ecea8008091acd1b4d3eb5d87561acb7d4a364eab48ff8a1f2b759a6
+SNAPSHOT_AGENT_CA_CERTIFICATES ?= /etc/ssl/certs/ca-certificates.crt
 
 export GOCACHE
 export GOLANGCI_LINT_CACHE
@@ -182,7 +183,7 @@ run: prepare show-kubeconfig fmt docs imports ## Run a controller from your host
 	GIN_MODE="$(GIN_MODE)" KUBECONFIG="$(KUBECONFIG_PATH)" go run -ldflags="$(VERSION_LDFLAGS)" cmd/crater/main.go
 
 .PHONY: pre-commit-check
-pre-commit-check: lint docs test-tensorboard-launcher test-job-sessions test-snapshot-agent ## Run lint, docs and isolated tests.
+pre-commit-check: lint docs test-tensorboard-launcher test-job-sessions test-snapshot-agent test-snapshot-backend ## Run lint, docs and isolated tests.
 
 .PHONY: test-tensorboard-launcher
 test-tensorboard-launcher: ## Test the embedded launcher with Python 3 (standard library only).
@@ -196,7 +197,24 @@ test-job-sessions: ## Test job sessions and browser/native request compatibility
 
 .PHONY: test-snapshot-agent
 test-snapshot-agent: ## Test the node snapshot agent without cluster or runtime access.
-	go test -race ./internal/snapshotagent
+	go test -race ./internal/snapshotagent ./cmd/node-snapshot-agent
+
+.PHONY: test-snapshot-backend
+test-snapshot-backend: ## Test automatic Snapshot backend logic without database or cluster access.
+	go test -race ./dao/model ./pkg/utils ./pkg/config ./internal/snapshotauth ./pkg/packer
+	go test -race \
+		./internal/service/image_build_service.go \
+		./internal/service/snapshot_agent_service.go \
+		./internal/service/snapshot_service.go \
+		./internal/service/snapshot_query_service.go \
+		./internal/service/image_build_service_test.go \
+		./internal/service/snapshot_agent_service_test.go \
+		./internal/service/snapshot_service_test.go \
+		./internal/service/snapshot_query_service_test.go
+	CRATER_DEBUG_CONFIG_PATH="$(CURDIR)/etc/example-config.yaml" go test -race \
+		./pkg/reconciler/build-reconciler.go \
+		./pkg/reconciler/build-reconciler_test.go
+	go test ./cmd/gorm-gen/models -run '^TestSnapshot(Operation|AgentStatus)MigrationAndRollback$$' -count=1
 
 ##@ Build
 
@@ -221,7 +239,9 @@ build-model-metadata-refresh: fmt lint ## Build model metadata refresh binary.
 .PHONY: build-snapshot-agent
 build-snapshot-agent: fmt ## Build the node snapshot agent binary.
 	@echo "$(YELLOW)Building node snapshot agent binary...$(RESET)"
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/node-snapshot-agent ./cmd/node-snapshot-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+		-ldflags="-s -w -X main.AgentVersion=$(DEV_APP_VERSION)" \
+		-o bin/node-snapshot-agent ./cmd/node-snapshot-agent
 	@echo "$(GREEN)Node snapshot agent binary built successfully: bin/node-snapshot-agent$(RESET)"
 
 .PHONY: prepare-snapshot-agent-nerdctl
@@ -258,12 +278,14 @@ prepare-snapshot-agent-nerdctl: ## Download the pinned nerdctl binary for the no
 .PHONY: prepare-snapshot-agent-rootfs
 prepare-snapshot-agent-rootfs: build-snapshot-agent prepare-snapshot-agent-nerdctl ## Assemble the minimal node snapshot agent image filesystem.
 	@set -eu; \
+	test -s "$(SNAPSHOT_AGENT_CA_CERTIFICATES)"; \
 	rootfs="$$(mktemp -d)"; \
 	trap 'rm -rf "$${rootfs}"' EXIT; \
 	chmod 0755 "$${rootfs}"; \
 	install -d -m 1777 "$${rootfs}/tmp"; \
 	install -D -m 0555 "$(LOCALBIN)/node-snapshot-agent" "$${rootfs}/usr/local/bin/node-snapshot-agent"; \
 	install -D -m 0555 "$(LOCALBIN)/nerdctl" "$${rootfs}/usr/local/bin/nerdctl"; \
+	install -D -m 0444 "$(SNAPSHOT_AGENT_CA_CERTIFICATES)" "$${rootfs}/etc/ssl/certs/ca-certificates.crt"; \
 	install -D -m 0444 LICENSE "$${rootfs}/usr/share/doc/crater/LICENSE"; \
 	install -D -m 0444 NOTICE "$${rootfs}/usr/share/doc/crater/NOTICE"; \
 	install -D -m 0444 "$(LOCALBIN)/nerdctl-$(SNAPSHOT_AGENT_NERDCTL_VERSION)-LICENSE" "$${rootfs}/usr/share/doc/nerdctl/LICENSE"; \

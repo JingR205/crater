@@ -15,13 +15,105 @@
 package main
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/raids-lab/crater/dao/model"
 )
+
+func TestSnapshotOperationMigrationAndRollback(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:snapshot_operation_migration?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+
+	migration := snapshotOperationMigration()
+	if err := migration.Migrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if err := migration.Migrate(db); err != nil {
+		t.Fatalf("idempotent migrate: %v", err)
+	}
+
+	if !db.Migrator().HasTable(&model.SnapshotOperation{}) {
+		t.Fatal("snapshot operations table is missing")
+	}
+
+	key := strings.Repeat("a", 64)
+	first := model.SnapshotOperation{
+		UserID: 1, ImagePackName: "first", ImageLink: "registry.example/first:latest",
+		NameSpace: "crater-workspace", Status: model.BuildJobPending, IdempotencyKey: &key,
+	}
+	if err := db.Create(&first).Error; err != nil {
+		t.Fatalf("insert first idempotency key: %v", err)
+	}
+	second := first
+	second.ID = 0
+	second.ImagePackName = "second"
+	if err := db.Create(&second).Error; err == nil {
+		t.Fatal("duplicate idempotency key was accepted")
+	}
+
+	if err := migration.Rollback(db); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if err := migration.Rollback(db); err != nil {
+		t.Fatalf("idempotent rollback: %v", err)
+	}
+	if db.Migrator().HasTable(&model.SnapshotOperation{}) {
+		t.Fatal("snapshot operations table remains after rollback")
+	}
+}
+
+func TestSnapshotAgentStatusMigrationAndRollback(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:snapshot_agent_status_migration?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+
+	migration := snapshotAgentStatusMigration()
+	if err := migration.Migrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if err := migration.Migrate(db); err != nil {
+		t.Fatalf("idempotent migrate: %v", err)
+	}
+	if !db.Migrator().HasTable(&model.SnapshotAgentStatus{}) {
+		t.Fatal("snapshot agent status table is missing")
+	}
+	for _, field := range []string{"NodeName", "AgentVersion", "Mode", "LastHeartbeatAt"} {
+		if !db.Migrator().HasColumn(&model.SnapshotAgentStatus{}, field) {
+			t.Fatalf("snapshot agent status is missing %s", field)
+		}
+	}
+
+	first := model.SnapshotAgentStatus{
+		NodeName: "node-a", AgentVersion: "v1", Mode: "capture", LastHeartbeatAt: time.Now().UTC(),
+	}
+	if err := db.Create(&first).Error; err != nil {
+		t.Fatalf("create first node status: %v", err)
+	}
+	duplicate := model.SnapshotAgentStatus{
+		NodeName: "node-a", AgentVersion: "v2", Mode: "capture", LastHeartbeatAt: time.Now().UTC(),
+	}
+	if err := db.Create(&duplicate).Error; err == nil {
+		t.Fatal("duplicate node name was accepted")
+	}
+
+	if err := migration.Rollback(db); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if err := migration.Rollback(db); err != nil {
+		t.Fatalf("idempotent rollback: %v", err)
+	}
+	if db.Migrator().HasTable(&model.SnapshotAgentStatus{}) {
+		t.Fatal("snapshot agent status table remains after rollback")
+	}
+}
 
 //nolint:gocyclo // One integration test verifies forward, repeated, rollback, and repeated rollback behavior.
 func TestModelDatasetSourceMigrationAndRollback(t *testing.T) {

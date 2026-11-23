@@ -17,6 +17,7 @@ import (
 
 	"github.com/raids-lab/crater/dao/query"
 	"github.com/raids-lab/crater/internal/handler"
+	"github.com/raids-lab/crater/internal/service"
 	"github.com/raids-lab/crater/pkg/aitaskctl"
 	aisystemv1alpha1 "github.com/raids-lab/crater/pkg/apis/aijob/v1alpha1"
 	recommenddljob "github.com/raids-lab/crater/pkg/apis/recommenddljob/v1"
@@ -162,16 +163,26 @@ func (ms *ManagerSetup) setupSEACSJob(mgr manager.Manager) error {
 // setupImagePacker 设置ImagePacker相关组件
 func (ms *ManagerSetup) setupImagePacker(mgr manager.Manager, registerConfig *handler.RegisterConfig) error {
 	imageRegistry := imageregistry.NewImageRegistry()
+	imagePacker := packer.GetImagePackerMgr(mgr.GetClient())
+	registerConfig.SnapshotService = service.NewSnapshotService(
+		query.GetDB(),
+		mgr.GetClient(),
+		imageRegistry,
+		imagePacker,
+		ms.backendConfig.Namespaces.Job,
+		ms.backendConfig.Registry.Harbor.Server,
+	)
+	imageBuildService := service.NewImageBuildService(query.GetDB(), imageRegistry)
 	buildkitReconciler := reconciler.NewBuildKitReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),
-		imageRegistry,
+		imageBuildService,
 	)
 	err := buildkitReconciler.SetupWithManager(mgr)
 	if err != nil {
 		return fmt.Errorf("unable to set up buildkit controller: %w", err)
 	}
-	registerConfig.ImagePacker = packer.GetImagePackerMgr(mgr.GetClient())
+	registerConfig.ImagePacker = imagePacker
 	registerConfig.ImageRegistry = imageRegistry
 
 	// Setup model download reconciler

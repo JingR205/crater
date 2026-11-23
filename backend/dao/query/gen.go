@@ -41,6 +41,8 @@ var (
 	Resource                *resource
 	ResourceNetwork         *resourceNetwork
 	ResourceVGPU            *resourceVGPU
+	SnapshotAgentStatus     *snapshotAgentStatus
+	SnapshotOperation       *snapshotOperation
 	SystemConfig            *systemConfig
 	User                    *user
 	UserAccount             *userAccount
@@ -75,6 +77,8 @@ func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
 	Resource = &Q.Resource
 	ResourceNetwork = &Q.ResourceNetwork
 	ResourceVGPU = &Q.ResourceVGPU
+	SnapshotAgentStatus = &Q.SnapshotAgentStatus
+	SnapshotOperation = &Q.SnapshotOperation
 	SystemConfig = &Q.SystemConfig
 	User = &Q.User
 	UserAccount = &Q.UserAccount
@@ -110,6 +114,8 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		Resource:                newResource(db, opts...),
 		ResourceNetwork:         newResourceNetwork(db, opts...),
 		ResourceVGPU:            newResourceVGPU(db, opts...),
+		SnapshotAgentStatus:     newSnapshotAgentStatus(db, opts...),
+		SnapshotOperation:       newSnapshotOperation(db, opts...),
 		SystemConfig:            newSystemConfig(db, opts...),
 		User:                    newUser(db, opts...),
 		UserAccount:             newUserAccount(db, opts...),
@@ -146,6 +152,8 @@ type Query struct {
 	Resource                resource
 	ResourceNetwork         resourceNetwork
 	ResourceVGPU            resourceVGPU
+	SnapshotAgentStatus     snapshotAgentStatus
+	SnapshotOperation       snapshotOperation
 	SystemConfig            systemConfig
 	User                    user
 	UserAccount             userAccount
@@ -183,6 +191,8 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		Resource:                q.Resource.clone(db),
 		ResourceNetwork:         q.ResourceNetwork.clone(db),
 		ResourceVGPU:            q.ResourceVGPU.clone(db),
+		SnapshotAgentStatus:     q.SnapshotAgentStatus.clone(db),
+		SnapshotOperation:       q.SnapshotOperation.clone(db),
 		SystemConfig:            q.SystemConfig.clone(db),
 		User:                    q.User.clone(db),
 		UserAccount:             q.UserAccount.clone(db),
@@ -227,6 +237,8 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		Resource:                q.Resource.replaceDB(db),
 		ResourceNetwork:         q.ResourceNetwork.replaceDB(db),
 		ResourceVGPU:            q.ResourceVGPU.replaceDB(db),
+		SnapshotAgentStatus:     q.SnapshotAgentStatus.replaceDB(db),
+		SnapshotOperation:       q.SnapshotOperation.replaceDB(db),
 		SystemConfig:            q.SystemConfig.replaceDB(db),
 		User:                    q.User.replaceDB(db),
 		UserAccount:             q.UserAccount.replaceDB(db),
@@ -261,6 +273,8 @@ type queryCtx struct {
 	Resource                IResourceDo
 	ResourceNetwork         IResourceNetworkDo
 	ResourceVGPU            IResourceVGPUDo
+	SnapshotAgentStatus     ISnapshotAgentStatusDo
+	SnapshotOperation       ISnapshotOperationDo
 	SystemConfig            ISystemConfigDo
 	User                    IUserDo
 	UserAccount             IUserAccountDo
@@ -295,6 +309,8 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		Resource:                q.Resource.WithContext(ctx),
 		ResourceNetwork:         q.ResourceNetwork.WithContext(ctx),
 		ResourceVGPU:            q.ResourceVGPU.WithContext(ctx),
+		SnapshotAgentStatus:     q.SnapshotAgentStatus.WithContext(ctx),
+		SnapshotOperation:       q.SnapshotOperation.WithContext(ctx),
 		SystemConfig:            q.SystemConfig.WithContext(ctx),
 		User:                    q.User.WithContext(ctx),
 		UserAccount:             q.UserAccount.WithContext(ctx),

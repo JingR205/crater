@@ -6,6 +6,7 @@ import {
   BarChartBigIcon,
   BotIcon,
   BoxIcon,
+  CameraIcon,
   ClipboardCheckIcon,
   DatabaseIcon,
   FlaskConicalIcon,
@@ -118,6 +119,11 @@ const useAdminSidebarGroups = (): NavGroupProps[] => {
           title: t('navigation.cronPolicy'),
           url: '/admin/cronjobs',
           icon: AlarmClockIcon,
+        },
+        {
+          title: t('navigation.snapshotManagement'),
+          url: '/admin/snapshots',
+          icon: CameraIcon,
         },
         // [修改] 条件渲染：只有开启时才把该对象加入数组
         ...(showGpuAnalysis

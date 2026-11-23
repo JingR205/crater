@@ -1,0 +1,150 @@
+{{- if .Values.nodeSnapshotAgent.enabled }}
+{{- if not .Values.backendConfig.registry.enable }}
+{{- fail "backendConfig.registry.enable must be true when nodeSnapshotAgent.enabled=true" }}
+{{- end }}
+{{- if not (hasPrefix "/" .Values.nodeSnapshotAgent.containerdSocket) }}
+{{- fail "nodeSnapshotAgent.containerdSocket must be an absolute Linux path" }}
+{{- end }}
+{{- if not (hasPrefix "/" .Values.nodeSnapshotAgent.stateHostPath) }}
+{{- fail "nodeSnapshotAgent.stateHostPath must be an absolute Linux path" }}
+{{- end }}
+{{- if not (hasPrefix "/" .Values.nodeSnapshotAgent.snapshotFilesystemHostPath) }}
+{{- fail "nodeSnapshotAgent.snapshotFilesystemHostPath must be an absolute Linux path" }}
+{{- end }}
+{{- $tokenSecretName := required "nodeSnapshotAgent.existingTokenSecretName is required when nodeSnapshotAgent.enabled=true" .Values.nodeSnapshotAgent.existingTokenSecretName -}}
+{{- $tokenKey := required "nodeSnapshotAgent.tokenKey is required when nodeSnapshotAgent.enabled=true" .Values.nodeSnapshotAgent.tokenKey -}}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: crater-node-snapshot-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: crater-node-snapshot-agent
+spec:
+  revisionHistoryLimit: 3
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: crater-node-snapshot-agent
+  template:
+    metadata:
+      labels:
+        app: crater-node-snapshot-agent
+      annotations:
+        checksum/token-secret-config: {{ printf "%s:%s:%s" $tokenSecretName $tokenKey .Values.nodeSnapshotAgent.secretRevision | sha256sum }}
+    spec:
+      serviceAccountName: crater-node-snapshot-agent
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: node-snapshot-agent
+          image: "{{ .Values.images.nodeSnapshotAgent.repository }}:{{ .Values.images.nodeSnapshotAgent.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args:
+            - --mode={{ .Values.nodeSnapshotAgent.mode }}
+            - --containerd-socket={{ .Values.nodeSnapshotAgent.containerdSocket }}
+            - --containerd-namespace={{ .Values.nodeSnapshotAgent.containerdNamespace }}
+            - --workspace-namespace={{ .Values.namespaces.job }}
+            - --backend-url={{ .Values.nodeSnapshotAgent.backendURL }}
+            - --backend-token-file=/var/run/secrets/crater-snapshot-agent/token
+            - --state-directory=/var/lib/crater-snapshot-agent
+            - --nerdctl-data-root=/tmp/nerdctl
+            - --heartbeat-interval={{ .Values.nodeSnapshotAgent.heartbeatInterval }}
+            - --max-snapshot-size-gib={{ .Values.nodeSnapshotAgent.maxSnapshotSizeGiB }}
+            - --min-free-disk-gib={{ .Values.nodeSnapshotAgent.minFreeDiskGiB }}
+            - --max-queued-captures={{ .Values.nodeSnapshotAgent.maxQueuedCaptures }}
+            - --local-retention={{ .Values.nodeSnapshotAgent.localRetention }}
+            - --snapshot-filesystem=/host/containerd-storage
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            {{- toYaml .Values.nodeSnapshotAgent.resources | nindent 12 }}
+          volumeMounts:
+            - name: containerd-socket
+              mountPath: {{ .Values.nodeSnapshotAgent.containerdSocket }}
+              readOnly: true
+            - name: agent-state
+              mountPath: /var/lib/crater-snapshot-agent
+            - name: containerd-storage
+              mountPath: /host/containerd-storage
+              readOnly: true
+            - name: nerdctl-data
+              mountPath: /tmp
+            - name: backend-token
+              mountPath: /var/run/secrets/crater-snapshot-agent
+              readOnly: true
+            - name: kubernetes-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      volumes:
+        - name: containerd-socket
+          hostPath:
+            path: {{ .Values.nodeSnapshotAgent.containerdSocket }}
+            type: Socket
+        - name: agent-state
+          hostPath:
+            path: {{ .Values.nodeSnapshotAgent.stateHostPath }}
+            type: DirectoryOrCreate
+        - name: containerd-storage
+          hostPath:
+            path: {{ .Values.nodeSnapshotAgent.snapshotFilesystemHostPath }}
+            type: Directory
+        - name: nerdctl-data
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: backend-token
+          secret:
+            secretName: {{ $tokenSecretName }}
+            defaultMode: 0400
+            items:
+              - key: {{ $tokenKey }}
+                path: token
+        - name: kubernetes-api-access
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: 3600
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+      {{- with .Values.nodeSnapshotAgent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSnapshotAgent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSnapshotAgent.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/raids-lab/crater/dao/model"
 	"github.com/raids-lab/crater/pkg/config"
 
 	"k8s.io/utils/ptr"
@@ -25,15 +26,7 @@ func (b *imagePacker) CreateFromSnapshot(c context.Context, data *SnapshotReq) e
 		Labels: map[string]string{
 			"app": "image-create",
 		},
-		Annotations: map[string]string{
-			AnnotationKeyUserID:      fmt.Sprint(data.UserID),
-			AnnotationKeyImageLink:   data.ImageLink,
-			AnnotationKeyScript:      "",
-			AnnotationKeyDescription: data.Description,
-			AnnotationKeyTags:        "",
-			AnnotationKeySource:      string(data.BuildSource),
-			AnnotationKeyTemplate:    "",
-		},
+		Annotations: snapshotAnnotations(data),
 	}
 
 	jobSpec := batchv1.JobSpec{
@@ -78,6 +71,33 @@ func (b *imagePacker) CreateFromSnapshot(c context.Context, data *SnapshotReq) e
 	}
 
 	return b.client.Create(c, job)
+}
+
+func snapshotAnnotations(data *SnapshotReq) map[string]string {
+	trigger := data.Trigger
+	if trigger == "" {
+		trigger = model.SnapshotTriggerManual
+	}
+	return map[string]string{
+		AnnotationKeyUserID:                fmt.Sprint(data.UserID),
+		AnnotationKeyImageLink:             data.ImageLink,
+		AnnotationKeyScript:                "",
+		AnnotationKeyDescription:           data.Description,
+		AnnotationKeyTags:                  "[]",
+		AnnotationKeySource:                string(data.BuildSource),
+		AnnotationKeyTemplate:              "",
+		AnnotationKeyArchs:                 "[]",
+		AnnotationKeySourceJobName:         data.SourceJobName,
+		AnnotationKeySourceJobUID:          data.SourceJobUID,
+		AnnotationKeySourceJobType:         string(data.SourceJobType),
+		AnnotationKeySourcePodName:         data.PodName,
+		AnnotationKeySourcePodUID:          data.SourcePodUID,
+		AnnotationKeySourceContainerName:   data.ContainerName,
+		AnnotationKeySourceContainerIDHash: data.SourceContainerIDHash,
+		AnnotationKeySourceNodeName:        data.NodeName,
+		AnnotationKeySnapshotTrigger:       string(trigger),
+		AnnotationKeySnapshotStage:         string(model.SnapshotStagePushing),
+	}
 }
 
 func (b *imagePacker) generateSnapshotContainer(data *SnapshotReq) corev1.Container {

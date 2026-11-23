@@ -1924,5 +1924,11 @@
   "用户": "User",
   "请至少选择一个分享对象": "Please select at least one share target",
   "请输入": "Please enter",
-  "账户": "Account"
+  "账户": "Account",
+  "snapshotAdmin.operations": "Snapshot 操作",
+  "snapshotAdmin.noOperations": "Snapshot 操作はありません",
+  "snapshotAdmin.image": "イメージ",
+  "snapshotAdmin.viewImage": "イメージを表示",
+  "snapshotAdmin.stage": "段階",
+  "snapshotAdmin.loading": "Snapshot 状態を読み込み中"
 }

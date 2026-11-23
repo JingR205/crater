@@ -128,3 +128,26 @@ func TestClassifierObserveNeverRequestsCapture(t *testing.T) {
 		t.Fatalf("Classify() = %#v, want observe-only candidate", decision)
 	}
 }
+
+func TestClassifierAutomaticCaptureSkipsExpectedExitWithoutStaticAllowlist(t *testing.T) {
+	classifier, err := NewClassifier(ClassifierConfig{
+		Mode:               ModeCapture,
+		WorkspaceNamespace: "crater-workspace",
+	})
+	if err != nil {
+		t.Fatalf("NewClassifier() error = %v", err)
+	}
+	metadata := &ContainerMetadata{
+		PodNamespace: "crater-workspace", PodName: "job-1", PodUID: "pod-uid", ContainerName: "worker",
+	}
+	if decision := classifier.Classify(ExitEvent{
+		ContainerID: "container", ProcessID: "container", ExitStatus: 0,
+	}, metadata); decision.Capture || decision.Reason != ReasonExpectedExit {
+		t.Fatalf("Classify(exit 0) = %#v", decision)
+	}
+	if decision := classifier.Classify(ExitEvent{
+		ContainerID: "container", ProcessID: "container", ExitStatus: 17,
+	}, metadata); !decision.Capture || decision.Reason != ReasonCaptureCandidate {
+		t.Fatalf("Classify(exit 17) = %#v", decision)
+	}
+}

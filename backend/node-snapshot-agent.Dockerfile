@@ -15,13 +15,14 @@
 FROM scratch
 
 LABEL org.opencontainers.image.source="https://github.com/raids-lab/crater"
-LABEL org.opencontainers.image.description="Crater node snapshot agent spike"
+LABEL org.opencontainers.image.description="Crater node snapshot agent"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 ADD node-snapshot-agent-rootfs.tar.gz /
 
 ENV HOME=/
 ENV PATH=/usr/local/bin
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 USER 0:0
 
