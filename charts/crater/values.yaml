@@ -41,6 +41,11 @@ images:
     repository: "ghcr.io/raids-lab/crater-backend"
     # -- Backend service image tag
     tag: "latest"
+  snapshotd:
+    # -- Node-local overlay export image repository; supply a published image before enabling snapshotd
+    repository: "ghcr.io/raids-lab/crater-snapshotd"
+    # -- Node-local overlay export image tag
+    tag: "latest"
   frontend:
     # -- Frontend service image repository
     repository: "ghcr.io/raids-lab/crater-frontend"
@@ -246,6 +251,40 @@ quotaAgent:
       cpu: 500m
       memory: 512Mi
 
+# -- On-demand export of stopped containers' writable layers to user CephFS space.
+# Requires a static CephFS PVC in the release namespace scoped by CephX to the users prefix,
+# with chown permitted and no root_squash. Flannel alone may not enforce NetworkPolicy;
+# verify the installed CNI's policy support before enabling this node-privileged component.
+snapshotd:
+  # -- Deploy the snapshotd DaemonSet and grant the backend its internal token file
+  enabled: false
+  # -- Existing Secret in the release namespace containing the internal-token key
+  existingSecretName: ""
+  # -- Change after rotating the Secret to restart snapshotd and backend
+  secretRevision: ""
+  # -- Existing static CephFS PVC in the release namespace, restricted to the users prefix
+  existingClaim: ""
+  # -- Label selector for initial single-node rollout; set to {} only after validation
+  nodeSelector:
+    kubernetes.io/hostname: dell-66
+  # -- Tolerations for selected worker nodes
+  tolerations: []
+  # -- Host containerd socket path
+  containerdSocketHostPath: /run/containerd/containerd.sock
+  # -- Host overlayfs snapshotter root, mounted read-only
+  snapshotterHostPath: /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs
+  # -- Persistent node-local task state directory (must not be on user CephFS)
+  stateHostPath: /var/lib/crater/snapshotd
+  # -- HTTP listener port for backend requests
+  port: 8080
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 # -- Node selector for chart Deployments
 # Prevents control components from being scheduled to GPU worker nodes
 nodeSelector:
@@ -319,6 +358,13 @@ frontendConfig:
 
 # -- Backend configuration
 backendConfig:
+  # -- Backend feature flag for stopped-container overlay export. Enable only after snapshotd selfcheck.
+  overlayExport:
+    enabled: false
+    # -- Namespace containing snapshotd Pods (normally the Chart release namespace).
+    namespace: crater
+    # -- Internal snapshotd HTTP port; must match snapshotd.port.
+    port: 8080
   # -- Enabled user fields; absent fields are disabled, disclosure is opt-in. See website/content/docs/admin/more/user-fields.mdx.
   userFields: {}
   # Example: explicitly list every field to enable. Omitted fields stay disabled.

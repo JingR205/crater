@@ -1,0 +1,120 @@
+{{- if .Values.snapshotd.enabled }}
+{{- $secret := required "snapshotd.existingSecretName is required when snapshotd.enabled=true" .Values.snapshotd.existingSecretName -}}
+{{- $claim := required "snapshotd.existingClaim is required when snapshotd.enabled=true" .Values.snapshotd.existingClaim -}}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: crater-snapshotd
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: crater-snapshotd
+spec:
+  selector:
+    matchLabels:
+      app: crater-snapshotd
+  template:
+    metadata:
+      labels:
+        app: crater-snapshotd
+      annotations:
+        checksum/snapshotd-secret-config: {{ printf "%s:%s" $secret .Values.snapshotd.secretRevision | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: snapshotd
+          image: "{{ .Values.images.snapshotd.repository }}:{{ .Values.images.snapshotd.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          securityContext:
+            runAsUser: 0
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [DAC_OVERRIDE, CHOWN, FOWNER]
+          env:
+            - name: CRATER_SNAPSHOTD_LISTEN_ADDR
+              value: {{ printf ":%v" .Values.snapshotd.port | quote }}
+            - name: CRATER_SNAPSHOTD_TOKEN_FILE
+              value: /etc/crater/snapshotd-auth/internal-token
+            - name: CRATER_SNAPSHOTD_CONTAINERD_SOCKET
+              value: /run/containerd/containerd.sock
+            - name: CRATER_SNAPSHOTD_SNAPSHOTTER_ROOT
+              value: /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs
+            - name: CRATER_SNAPSHOTD_STATE_DIR
+              value: /var/lib/crater/snapshotd
+            - name: CRATER_SNAPSHOTD_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: CRATER_SNAPSHOTD_JOB_NAMESPACE
+              value: {{ .Values.namespaces.job | quote }}
+            - name: CRATER_SNAPSHOTD_USERS_ROOT
+              value: {{ printf "/crater/%s" .Values.backendConfig.storage.prefix.user | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.snapshotd.port }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.snapshotd.resources | nindent 12 }}
+          volumeMounts:
+            - name: auth
+              mountPath: /etc/crater/snapshotd-auth
+              readOnly: true
+            - name: containerd-socket
+              mountPath: /run/containerd/containerd.sock
+              readOnly: true
+            - name: snapshotter
+              mountPath: /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs
+              readOnly: true
+            - name: state
+              mountPath: /var/lib/crater/snapshotd
+            - name: users
+              mountPath: {{ printf "/crater/%s" .Values.backendConfig.storage.prefix.user | quote }}
+      volumes:
+        - name: auth
+          secret:
+            secretName: {{ $secret }}
+            defaultMode: 0400
+            items:
+              - key: internal-token
+                path: internal-token
+        - name: containerd-socket
+          hostPath:
+            path: {{ .Values.snapshotd.containerdSocketHostPath | quote }}
+            type: Socket
+        - name: snapshotter
+          hostPath:
+            path: {{ .Values.snapshotd.snapshotterHostPath | quote }}
+            type: Directory
+        - name: state
+          hostPath:
+            path: {{ .Values.snapshotd.stateHostPath | quote }}
+            type: DirectoryOrCreate
+        - name: users
+          persistentVolumeClaim:
+            claimName: {{ $claim }}
+      {{- with .Values.snapshotd.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.snapshotd.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

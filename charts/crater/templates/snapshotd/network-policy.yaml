@@ -1,0 +1,23 @@
+{{- if .Values.snapshotd.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crater-snapshotd
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: crater-snapshotd
+spec:
+  podSelector:
+    matchLabels:
+      app: crater-snapshotd
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: crater-backend
+      ports:
+        - protocol: TCP
+          port: {{ .Values.snapshotd.port }}
+  egress: []
+{{- end }}

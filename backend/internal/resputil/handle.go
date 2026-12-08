@@ -61,6 +61,8 @@ func httpStatusFromError(err error) int {
 		return http.StatusNotFound
 	case http.StatusConflict:
 		return http.StatusConflict
+	case http.StatusGone:
+		return http.StatusGone
 	case http.StatusRequestEntityTooLarge:
 		return http.StatusRequestEntityTooLarge
 	case http.StatusTooManyRequests:
@@ -73,6 +75,8 @@ func httpStatusFromError(err error) int {
 		return http.StatusServiceUnavailable
 	case http.StatusGatewayTimeout:
 		return http.StatusGatewayTimeout
+	case http.StatusInsufficientStorage:
+		return http.StatusInsufficientStorage
 	default:
 		return http.StatusInternalServerError
 	}

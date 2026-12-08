@@ -110,6 +110,16 @@ type payloadTooLargeGroup struct {
 	PayloadTooLarge BizCode `code:"41301"`
 }
 
+type goneGroup struct {
+	Base          *BizError
+	ContainerGone BizCode `code:"41001"`
+}
+
+type insufficientStorageGroup struct {
+	Base           *BizError
+	SpaceExhausted BizCode `code:"50701"`
+}
+
 // rateLimitGroup 429xx - 请求过多
 type rateLimitGroup struct {
 	Base *BizError

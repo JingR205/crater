@@ -7,33 +7,37 @@ import (
 )
 
 const (
-	badRequestBaseCode       = 40000
-	authBaseCode             = 40100
-	forbiddenBaseCode        = 40300
-	notFoundBaseCode         = 40400
-	methodNotAllowedBaseCode = 40500
-	conflictBaseCode         = 40900
-	payloadTooLargeBaseCode  = 41300
-	rateLimitBaseCode        = 42900
-	internalBaseCode         = 50000
-	badGatewayBaseCode       = 50200
-	serviceError             = 50300
-	gatewayTimeoutBaseCode   = 50400
+	badRequestBaseCode          = 40000
+	authBaseCode                = 40100
+	forbiddenBaseCode           = 40300
+	notFoundBaseCode            = 40400
+	methodNotAllowedBaseCode    = 40500
+	conflictBaseCode            = 40900
+	goneBaseCode                = 41000
+	payloadTooLargeBaseCode     = 41300
+	rateLimitBaseCode           = 42900
+	internalBaseCode            = 50000
+	badGatewayBaseCode          = 50200
+	serviceError                = 50300
+	gatewayTimeoutBaseCode      = 50400
+	insufficientStorageBaseCode = 50700
 )
 
 var (
-	BadRequest       = &badRequestGroup{}
-	Auth             = &authGroup{}
-	Forbidden        = &forbiddenGroup{}
-	NotFound         = &notFoundGroup{}
-	Conflict         = &conflictGroup{}
-	Internal         = &internalGroup{}
-	RateLimit        = &rateLimitGroup{}
-	MethodNotAllowed = &methodNotAllowedGroup{}
-	PayloadTooLarge  = &payloadTooLargeGroup{}
-	BadGateway       = &badGatewayGroup{}
-	ServiceError     = &serviceErrorGroup{}
-	GatewayTimeout   = &gatewayTimeoutGroup{}
+	BadRequest          = &badRequestGroup{}
+	Auth                = &authGroup{}
+	Forbidden           = &forbiddenGroup{}
+	NotFound            = &notFoundGroup{}
+	Conflict            = &conflictGroup{}
+	Gone                = &goneGroup{}
+	Internal            = &internalGroup{}
+	RateLimit           = &rateLimitGroup{}
+	MethodNotAllowed    = &methodNotAllowedGroup{}
+	PayloadTooLarge     = &payloadTooLargeGroup{}
+	BadGateway          = &badGatewayGroup{}
+	ServiceError        = &serviceErrorGroup{}
+	GatewayTimeout      = &gatewayTimeoutGroup{}
+	InsufficientStorage = &insufficientStorageGroup{}
 )
 
 // initErrors initializes all BizError groups.
@@ -56,11 +60,13 @@ func init() {
 	initGroup(MethodNotAllowed, methodNotAllowedBaseCode, "Method Not Allowed")
 	initGroup(PayloadTooLarge, payloadTooLargeBaseCode, "Payload Too Large")
 	initGroup(Conflict, conflictBaseCode, "Conflict")
+	initGroup(Gone, goneBaseCode, "Gone")
 	initGroup(RateLimit, rateLimitBaseCode, "Rate Limit")
 	initGroup(Internal, internalBaseCode, "Internal Server Error")
 	initGroup(BadGateway, badGatewayBaseCode, "Bad Gateway")
 	initGroup(ServiceError, serviceError, "Service Unavailable")
 	initGroup(GatewayTimeout, gatewayTimeoutBaseCode, "Gateway Timeout")
+	initGroup(InsufficientStorage, insufficientStorageBaseCode, "Insufficient Storage")
 }
 
 func initGroup(g any, baseCode int, groupName string) {

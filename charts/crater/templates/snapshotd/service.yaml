@@ -1,0 +1,17 @@
+{{- if .Values.snapshotd.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: crater-snapshotd
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: crater-snapshotd
+spec:
+  selector:
+    app: crater-snapshotd
+  ports:
+    - name: http
+      port: {{ .Values.snapshotd.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

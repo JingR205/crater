@@ -106,6 +106,9 @@ func (mgr *VolcanojobMgr) RegisterProtected(g *gin.RouterGroup) {
 	// open ssh
 	g.POST(":name/ssh", mgr.UserOpenSSH)
 	g.GET(":name/exec", mgr.UserExec)
+	g.GET(":name/overlay/preview", mgr.OverlayPreview)
+	g.POST(":name/overlay/export", mgr.OverlayExport)
+	g.GET(":name/overlay/export/:taskId", mgr.OverlayExportStatus)
 
 	// snapshot - 通用作业快照功能，适用于 Jupyter 和 Custom 类型作业
 	g.POST(":name/snapshot", mgr.CreateSnapshot)

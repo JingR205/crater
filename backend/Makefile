@@ -287,6 +287,14 @@ build-storage: fmt lint ## Build storage server binary.
 	@$(load-dev-version) && go build -ldflags="-w -s $$CRATER_BUILD_LDFLAGS" -o bin/model-dataset-governance cmd/model-dataset-governance/main.go
 	@echo "$(GREEN)Storage server binary built successfully: bin/storage-server$(RESET)"
 
+.PHONY: build-snapshotd
+build-snapshotd: ## Build the Linux snapshotd binary for the isolated node rollout.
+	CGO_ENABLED=0 go build -trimpath -o bin/snapshotd ./cmd/snapshotd
+
+.PHONY: build-snapshotd-image
+build-snapshotd-image: ## Build snapshotd image from a minimal, credential-free Docker context.
+	tar -cf - go.mod go.sum LICENSE NOTICE snapshotd.Dockerfile cmd/snapshotd internal/overlayexport | docker build -f snapshotd.Dockerfile -t crater-snapshotd:local -
+
 .PHONY: test-dataset-postgres
 test-dataset-postgres: ## Execute dataset list and reclaim-protected update regressions on an isolated PostgreSQL 16 database.
 	@test -n "$(CRATER_TEST_POSTGRES_DSN)" || (echo "CRATER_TEST_POSTGRES_DSN is required" >&2; exit 1)

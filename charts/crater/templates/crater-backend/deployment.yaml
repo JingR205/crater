@@ -33,6 +33,9 @@ spec:
         {{- if .Values.agent.enabled }}
         checksum/agent-secret-config: {{ printf "%s:%s" .Values.agent.existingSecretName .Values.agent.secretRevision | sha256sum }}
         {{- end }}
+        {{- if .Values.snapshotd.enabled }}
+        checksum/snapshotd-secret-config: {{ printf "%s:%s" .Values.snapshotd.existingSecretName .Values.snapshotd.secretRevision | sha256sum }}
+        {{- end }}
     spec:
     {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -89,6 +92,10 @@ spec:
                   key: previous-encryption-keys
                   optional: true
           {{- end }}
+          {{- if .Values.snapshotd.enabled }}
+            - name: CRATER_SNAPSHOTD_TOKEN_FILE
+              value: /etc/crater/snapshotd-auth/internal-token
+          {{- end }}
           command:
             - /controller
             - --config-file=/etc/config/config.yaml
@@ -96,6 +103,11 @@ spec:
             - name: backend-conf
               mountPath: /etc/config/config.yaml
               subPath: config.yaml
+            {{- if .Values.snapshotd.enabled }}
+            - name: snapshotd-auth
+              mountPath: /etc/crater/snapshotd-auth
+              readOnly: true
+            {{- end }}
           resources:
             limits:
               cpu: 1000m
@@ -132,5 +144,14 @@ spec:
             items:
               - key: config.yaml
                 path: config.yaml
+        {{- if .Values.snapshotd.enabled }}
+        - name: snapshotd-auth
+          secret:
+            secretName: {{ required "snapshotd.existingSecretName is required when snapshotd.enabled=true" .Values.snapshotd.existingSecretName }}
+            defaultMode: 0400
+            items:
+              - key: internal-token
+                path: internal-token
+        {{- end }}
       nodeSelector: {{ .Values.nodeSelector | toYaml | nindent 8 }}
       tolerations: {{ .Values.tolerations | toYaml | nindent 8 }}

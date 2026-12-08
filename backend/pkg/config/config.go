@@ -88,6 +88,13 @@ func (c *TensorboardConfig) logSummary() {
 }
 
 type Config struct {
+	// OverlayExport enables on-demand recovery of terminated container writable layers.
+	OverlayExport struct {
+		Enabled   bool   `json:"enabled,omitempty"`
+		Namespace string `json:"namespace,omitempty"`
+		TokenFile string `json:"tokenFile,omitempty"`
+		Port      int    `json:"port,omitempty"`
+	} `json:"overlayExport,omitempty"`
 	// UserFields controls user management presentation independently of authentication.
 	UserFields map[string]UserFieldConfig `json:"userFields"`
 

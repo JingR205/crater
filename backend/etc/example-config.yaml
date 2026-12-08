@@ -100,6 +100,16 @@ postgres:
   # Optional: Defaults to system time zone if not specified
   TimeZone: Asia/Shanghai
 
+overlayExport:
+  # Disabled until snapshotd is deployed on approved nodes.
+  enabled: false
+  # Namespace of the trusted snapshotd DaemonSet Pods.
+  namespace: ""
+  # Path to the backend's read-only 0400 internal Bearer token file.
+  tokenFile: ""
+  # snapshotd Pod HTTP port; backend finds its Pod IP by node and fixed label.
+  port: 8080
+
 # Persistent volume claim and path prefix configurations
 # Required: All PVC names and prefix paths must be specified
 storage:
