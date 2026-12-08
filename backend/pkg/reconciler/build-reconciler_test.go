@@ -78,7 +78,7 @@ func TestBuildKitReconcilerSuccessfulJobUsesFinalizerWithoutReopeningTerminalSna
 		wantCalls int
 	}{
 		{name: "running operation finalizes", status: model.BuildJobRunning, wantCalls: 1},
-		{name: "finished operation repairs missing image", status: model.BuildJobFinished, wantCalls: 1},
+		{name: "finished operation skips repeat finalize", status: model.BuildJobFinished, wantCalls: 0},
 		{name: "failed operation remains terminal", status: model.BuildJobFailed, wantCalls: 0},
 	}
 
@@ -113,6 +113,80 @@ func TestBuildKitReconcilerSuccessfulJobUsesFinalizerWithoutReopeningTerminalSna
 				t.Fatalf("finalizer calls = %v, want %d", finalizer.calls, tt.wantCalls)
 			}
 		})
+	}
+}
+
+func TestBuildKitReconcilerAutoSnapshotUsesOnlySnapshotOperationsTable(t *testing.T) {
+	db := openBuildReconcilerTestDB(t)
+	stage := model.SnapshotStagePushing
+	op := model.SnapshotOperation{
+		UserID: 7, ImagePackName: "autosnap-single-source",
+		ImageLink: "registry.example/autosnap-single-source", NameSpace: "test-images",
+		Status: model.BuildJobRunning, BuildSource: model.Snapshot, SnapshotStage: &stage,
+	}
+	if err := db.Create(&op).Error; err != nil {
+		t.Fatalf("create snapshot operation: %v", err)
+	}
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: op.ImagePackName, Namespace: op.NameSpace,
+			Labels: map[string]string{
+				"app":                         "image-create",
+				packer.SnapshotOperationLabel: op.ImagePackName,
+			},
+			Annotations: map[string]string{
+				packer.AnnotationKeyUserID:    "7",
+				packer.AnnotationKeyImageLink: op.ImageLink,
+				packer.AnnotationKeySource:    string(model.Snapshot),
+			},
+		},
+		Status: batchv1.JobStatus{Succeeded: 1, Conditions: []batchv1.JobCondition{{
+			Type: batchv1.JobComplete, Status: corev1.ConditionTrue,
+		}}},
+	}
+	finalizer := &imageBuildFinalizerStub{}
+	reconciler := newBuildReconcilerForTest(t, job, finalizer)
+
+	if _, err := reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{
+		Name: job.Name, Namespace: job.Namespace,
+	}}); err != nil {
+		t.Fatalf("reconcile complete auto snapshot: %v", err)
+	}
+	if len(finalizer.calls) != 1 || finalizer.calls[0] != op.ImagePackName {
+		t.Fatalf("finalizer calls = %v, want [%s]", finalizer.calls, op.ImagePackName)
+	}
+	var kanikoCount int64
+	if err := db.Model(&model.Kaniko{}).Where("image_pack_name = ?", op.ImagePackName).Count(&kanikoCount).Error; err != nil {
+		t.Fatalf("count kanikos: %v", err)
+	}
+	if kanikoCount != 0 {
+		t.Fatalf("kaniko count = %d, want 0 (automatic snapshot must not duplicate into kanikos)", kanikoCount)
+	}
+
+	// Simulate Finalize completing snapshot_operations, then 7-day TTL deleting the K8s Job.
+	completedStage := model.SnapshotStageCompleted
+	if err := db.Model(&model.SnapshotOperation{}).Where("id = ?", op.ID).Updates(map[string]any{
+		"status": model.BuildJobFinished, "snapshot_stage": completedStage,
+	}).Error; err != nil {
+		t.Fatalf("mark finished: %v", err)
+	}
+	if err := reconciler.Delete(t.Context(), job); err != nil {
+		t.Fatalf("delete Job: %v", err)
+	}
+	if _, err := reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{
+		Name: job.Name, Namespace: job.Namespace,
+	}}); err != nil {
+		t.Fatalf("reconcile TTL-deleted Job: %v", err)
+	}
+	var reloaded model.SnapshotOperation
+	if err := db.First(&reloaded, op.ID).Error; err != nil {
+		t.Fatalf("reload snapshot operation: %v", err)
+	}
+	if reloaded.Status != model.BuildJobFinished {
+		t.Fatalf("status after TTL cleanup = %s, want Finished", reloaded.Status)
+	}
+	if len(finalizer.calls) != 1 {
+		t.Fatalf("finalizer calls after TTL cleanup = %v, want still 1", finalizer.calls)
 	}
 }
 

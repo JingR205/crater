@@ -61,6 +61,9 @@ func (s *ImageBuildService) Finalize(ctx context.Context, imagePackName string) 
 	if snapshotErr == nil {
 		return s.finalizeSnapshot(ctx, imagePackName)
 	}
+	if !errors.Is(snapshotErr, gorm.ErrRecordNotFound) {
+		return nil, bizerr.Internal.DatabaseError.Wrap(snapshotErr, "failed to load snapshot operation")
+	}
 
 	var build model.Kaniko
 	if err := s.db.WithContext(ctx).Where("image_pack_name = ?", imagePackName).First(&build).Error; err != nil {
@@ -74,7 +77,7 @@ func (s *ImageBuildService) Finalize(ctx context.Context, imagePackName string) 
 
 func (s *ImageBuildService) finalizeBuild(ctx context.Context, operation *model.Kaniko) (*model.Image, error) {
 	var existing model.Image
-	err := s.db.WithContext(ctx).Where("image_pack_name = ?", operation.ImagePackName).First(&existing).Error
+	err := s.db.WithContext(ctx).Unscoped().Where("image_pack_name = ?", operation.ImagePackName).First(&existing).Error
 	if err == nil {
 		if err := s.completeBuildOperation(ctx, operation, existing.Size); err != nil {
 			return nil, err
@@ -102,7 +105,7 @@ func (s *ImageBuildService) finalizeBuild(ctx context.Context, operation *model.
 		if err := tx.Clauses(conflict).Create(candidate).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("image_pack_name = ?", operation.ImagePackName).First(&finalized).Error; err != nil {
+		if err := tx.Unscoped().Where("image_pack_name = ?", operation.ImagePackName).First(&finalized).Error; err != nil {
 			return err
 		}
 		return completeBuildOperationWithDB(tx, &current, finalized.Size)
@@ -122,7 +125,7 @@ func (s *ImageBuildService) finalizeSnapshot(ctx context.Context, imagePackName 
 		return nil, err
 	}
 	var existing model.Image
-	err = s.db.WithContext(ctx).Where("image_pack_name = ?", imagePackName).First(&existing).Error
+	err = s.db.WithContext(ctx).Unscoped().Where("image_pack_name = ?", imagePackName).First(&existing).Error
 	if err == nil {
 		if err := s.completeSnapshotOperation(ctx, operation, existing.Size, valueOrEmpty(operation.ImageDigest)); err != nil {
 			return nil, err
@@ -149,13 +152,17 @@ func (s *ImageBuildService) finalizeSnapshot(ctx context.Context, imagePackName 
 			return err
 		}
 		candidate := imageFromSnapshotOperation(&current, metadata.Size)
-		// The legacy images table has no unique image_pack_name constraint.
-		// snapshot_operations is unique, so the lookup before this transaction
-		// provides the idempotency guard for the automatic Snapshot path.
-		if err := tx.Create(candidate).Error; err != nil {
+		// images.image_pack_name has a unique index (including soft-deleted rows),
+		// so OnConflict DoNothing + Unscoped lookup keeps finalization idempotent
+		// without resurrecting user-deleted images.
+		conflict := clause.OnConflict{
+			Columns:   []clause.Column{{Name: "image_pack_name"}},
+			DoNothing: true,
+		}
+		if err := tx.Clauses(conflict).Create(candidate).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("image_pack_name = ?", imagePackName).First(&finalized).Error; err != nil {
+		if err := tx.Unscoped().Where("image_pack_name = ?", imagePackName).First(&finalized).Error; err != nil {
 			return err
 		}
 		return s.completeSnapshotOperationWithDB(tx, &current, finalized.Size, metadata.Digest)

@@ -351,7 +351,9 @@ export default function BaseCore({ jobName, ...props }: DetailPageCoreProps & { 
                       {jobStatus === JobStatus.NotStarted
                         ? '取消，是否放弃排队？'
                         : jobStatus === JobStatus.Running
-                          ? '停止，请确认已经保存好所需数据。'
+                          ? isSingleJob(data.jobType)
+                            ? t('snapshotAdmin.stopManualSnapshotHint')
+                            : '停止，请确认已经保存好所需数据。'
                           : '删除，所有数据将被清理。'}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
@@ -518,16 +520,17 @@ export default function BaseCore({ jobName, ...props }: DetailPageCoreProps & { 
                     <span>
                       {t('snapshotAdmin.node')}: {snapshot.sourceNodeName ?? '—'}
                     </span>
-                    <span>
-                      {t('snapshotAdmin.image')}:{' '}
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span>{t('snapshotAdmin.image')}:</span>
                       {snapshot.status === 'Finished' && snapshot.imageLink ? (
-                        <Link
-                          to="/portal/env/registry/$name"
-                          params={{ name: snapshot.operationID }}
-                          className="text-primary hover:underline"
-                        >
-                          {t('snapshotAdmin.viewImage')}
-                        </Link>
+                        <>
+                          <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">
+                            {snapshot.imageLink}
+                          </code>
+                          <Link to="/portal/env/images" className="text-primary hover:underline">
+                            {t('snapshotAdmin.viewImage')}
+                          </Link>
+                        </>
                       ) : (
                         '—'
                       )}

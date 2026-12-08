@@ -39,7 +39,7 @@ func TestGenerateSnapshotPushJobIsPinnedAndCredentialScoped(t *testing.T) {
 		runtimeNamespace = "custom-k8s"
 	)
 	job := generateSnapshotPushJob(
-		req, "crater-workspace", "snapshot-agent:test", "registry-pull-secret",
+		req, "crater-workspace", "snapshotd:test", "registry-pull-secret",
 		containerdSocket, runtimeNamespace,
 	)
 
@@ -55,10 +55,10 @@ func TestGenerateSnapshotPushJobIsPinnedAndCredentialScoped(t *testing.T) {
 		t.Fatalf("init/main containers = %d/%d, want 0/1", len(podSpec.InitContainers), len(podSpec.Containers))
 	}
 	container := &podSpec.Containers[0]
-	if !reflect.DeepEqual(container.Command, []string{"/usr/local/bin/node-snapshot-agent"}) {
+	if !reflect.DeepEqual(container.Command, []string{"/usr/local/bin/snapshotd"}) {
 		t.Fatalf("push command = %v", container.Command)
 	}
-	wantArgs := snapshotAgentPushArgs(
+	wantArgs := snapshotdPushArgs(
 		req.LocalReference, req.ImageLink, containerdSocket, runtimeNamespace,
 	)
 	if !reflect.DeepEqual(container.Args, wantArgs) {
@@ -114,7 +114,7 @@ func TestCreateSnapshotPushJobIsIdempotent(t *testing.T) {
 		ImagePackName: "autosnap-idempotent", NodeName: "node-a",
 		LocalReference: "localhost/crater-snapshot:0123456789abcdef",
 		ImageLink:      "registry.example/user-alice/snapshot-job:0123456789abcdef",
-	}, "crater-workspace", "snapshot-agent:test", "", "/run/containerd/containerd.sock", "k8s.io")
+	}, "crater-workspace", "snapshotd:test", "", "/run/containerd/containerd.sock", "k8s.io")
 
 	if err := packer.createSnapshotPushJob(t.Context(), job); err != nil {
 		t.Fatalf("first create: %v", err)
@@ -123,7 +123,7 @@ func TestCreateSnapshotPushJobIsIdempotent(t *testing.T) {
 		ImagePackName: "autosnap-idempotent", NodeName: "node-a",
 		LocalReference: "localhost/crater-snapshot:0123456789abcdef",
 		ImageLink:      "registry.example/user-alice/snapshot-job:0123456789abcdef",
-	}, "crater-workspace", "snapshot-agent:test", "", "/run/containerd/containerd.sock", "k8s.io")
+	}, "crater-workspace", "snapshotd:test", "", "/run/containerd/containerd.sock", "k8s.io")
 	if err := packer.createSnapshotPushJob(t.Context(), repeated); err != nil {
 		t.Fatalf("idempotent create: %v", err)
 	}

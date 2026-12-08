@@ -33,8 +33,8 @@ spec:
         {{- if .Values.agent.enabled }}
         checksum/agent-secret-config: {{ printf "%s:%s" .Values.agent.existingSecretName .Values.agent.secretRevision | sha256sum }}
         {{- end }}
-        {{- if .Values.nodeSnapshotAgent.enabled }}
-        checksum/node-snapshot-agent-secret-config: {{ printf "%s:%s:%s" .Values.nodeSnapshotAgent.existingTokenSecretName .Values.nodeSnapshotAgent.tokenKey .Values.nodeSnapshotAgent.secretRevision | sha256sum }}
+        {{- if .Values.snapshotDaemon.enabled }}
+        checksum/snapshotd-secret-config: {{ printf "%s:%s:%s" .Values.snapshotDaemon.existingTokenSecretName .Values.snapshotDaemon.tokenKey .Values.snapshotDaemon.secretRevision | sha256sum }}
         {{- end }}
     spec:
     {{- with .Values.imagePullSecrets }}
@@ -65,7 +65,7 @@ spec:
         - name: crater-backend-container
           image: {{ .Values.images.backend.repository }}:{{ .Values.images.backend.tag }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
-          {{- if or .Values.agent.enabled .Values.nodeSnapshotAgent.enabled }}
+          {{- if or .Values.agent.enabled .Values.snapshotDaemon.enabled }}
           env:
             {{- if .Values.agent.enabled }}
             - name: CRATER_AGENT_URL
@@ -92,12 +92,12 @@ spec:
                   key: previous-encryption-keys
                   optional: true
             {{- end }}
-            {{- if .Values.nodeSnapshotAgent.enabled }}
-            - name: CRATER_SNAPSHOT_AGENT_INTERNAL_TOKEN
+            {{- if .Values.snapshotDaemon.enabled }}
+            - name: CRATER_SNAPSHOT_DAEMON_INTERNAL_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "nodeSnapshotAgent.existingTokenSecretName is required when nodeSnapshotAgent.enabled=true" .Values.nodeSnapshotAgent.existingTokenSecretName }}
-                  key: {{ required "nodeSnapshotAgent.tokenKey is required when nodeSnapshotAgent.enabled=true" .Values.nodeSnapshotAgent.tokenKey }}
+                  name: {{ required "snapshotDaemon.existingTokenSecretName is required when snapshotDaemon.enabled=true" .Values.snapshotDaemon.existingTokenSecretName }}
+                  key: {{ required "snapshotDaemon.tokenKey is required when snapshotDaemon.enabled=true" .Values.snapshotDaemon.tokenKey }}
             {{- end }}
           {{- end }}
           command:

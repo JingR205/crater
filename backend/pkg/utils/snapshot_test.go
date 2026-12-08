@@ -14,15 +14,11 @@
 
 package utils
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
-func TestCanonicalSnapshotEventKeyNormalizesTextAndTimeZone(t *testing.T) {
-	exitedAt := time.Date(2026, time.November, 18, 10, 11, 12, 13, time.FixedZone("test", 8*60*60))
-	want := CanonicalSnapshotEventKey("crater-workspace", "pod-uid", "worker", "abcdef", exitedAt.UTC())
-	got := CanonicalSnapshotEventKey(" crater-workspace ", " pod-uid ", " worker ", " ABCDEF ", exitedAt)
+func TestCanonicalSnapshotEventKeyNormalizesText(t *testing.T) {
+	want := CanonicalSnapshotEventKey("crater-workspace", "pod-uid", "worker", "abcdef")
+	got := CanonicalSnapshotEventKey(" crater-workspace ", " pod-uid ", " worker ", " ABCDEF ")
 	if got != want || len(got) != 64 {
 		t.Fatalf("CanonicalSnapshotEventKey() = %q, want %q", got, want)
 	}

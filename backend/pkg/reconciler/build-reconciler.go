@@ -126,6 +126,12 @@ func (r *BuildKitReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, nil
 	}
 
+	// 2b. Automatic Snapshot push Jobs are tracked solely in snapshot_operations,
+	// never duplicating state into the legacy kanikos table.
+	if isAutomaticSnapshotPushJob(&job) {
+		return r.reconcileAutomaticSnapshotJob(ctx, &job)
+	}
+
 	// 3. fetch kaniko record from database
 	kaniko, err := k.WithContext(ctx).Preload(k.User).Where(k.ImagePackName.Eq(job.Name)).First()
 	if err != nil {
@@ -151,9 +157,12 @@ func (r *BuildKitReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		}
 	}
 
-	// 7. Finalize successful builds through one idempotent database path. Calling
-	// it for an already-finished operation also repairs a missing Image record.
+	// 7. Finalize successful builds once; already-finished records stay untouched
+	// so soft-deleted Images are never resurrected or retried on subsequent reconciles.
 	if jobStatus == model.BuildJobFinished {
+		if kaniko.Status == model.BuildJobFinished {
+			return ctrl.Result{}, nil
+		}
 		if kaniko.BuildSource == model.Snapshot &&
 			!model.CanTransitionSnapshotBuildStatus(kaniko.Status, jobStatus) {
 			logger.Info("Ignoring invalid snapshot status transition",
@@ -191,11 +200,103 @@ func (r *BuildKitReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	return ctrl.Result{}, nil
 }
 
+func isAutomaticSnapshotPushJob(job *batchv1.Job) bool {
+	return job != nil && job.Labels != nil && job.Labels[packer.SnapshotOperationLabel] != ""
+}
+
+func (r *BuildKitReconciler) reconcileAutomaticSnapshotJob(
+	ctx context.Context,
+	job *batchv1.Job,
+) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+	db := query.Kaniko.WithContext(ctx).UnderlyingDB().Session(&gorm.Session{NewDB: true})
+	var snapshot model.SnapshotOperation
+	if err := db.Where("image_pack_name = ?", job.Name).First(&snapshot).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.Info("snapshot operation record not found for push Job, ignoring", "job", job.Name)
+			return ctrl.Result{}, nil
+		}
+		logger.Error(err, "unable to fetch snapshot operation in database")
+		return ctrl.Result{Requeue: true}, err
+	}
+
+	attempts := job.Status.Active + job.Status.Succeeded + job.Status.Failed
+	if attempts > 0 {
+		if err := r.imageBuildFinalizer.RecordSnapshotPushAttempts(ctx, snapshot.ImagePackName, attempts); err != nil {
+			logger.Error(err, "failed to persist snapshot push attempts")
+			return ctrl.Result{Requeue: true}, err
+		}
+	}
+
+	if snapshot.Status.IsTerminal() {
+		return ctrl.Result{}, nil
+	}
+
+	jobStatus := r.getJobBuildStatus(ctx, job)
+	if !model.CanTransitionSnapshotBuildStatus(snapshot.Status, jobStatus) {
+		logger.Info("Ignoring invalid snapshot status transition",
+			"job", job.Name, "current", snapshot.Status, "next", jobStatus)
+		return ctrl.Result{}, nil
+	}
+
+	if jobStatus == model.BuildJobFinished {
+		if _, err := r.imageBuildFinalizer.Finalize(ctx, snapshot.ImagePackName); err != nil {
+			logger.Error(err, "automatic snapshot finalization failed")
+			return ctrl.Result{Requeue: true}, err
+		}
+		logger.Info("automatic snapshot finalized", "job", job.Name, "previousStatus", snapshot.Status)
+		return ctrl.Result{}, nil
+	}
+
+	if jobStatus == model.BuildJobFailed {
+		if err := r.imageBuildFinalizer.MarkSnapshotPushFailed(ctx, snapshot.ImagePackName); err != nil {
+			logger.Error(err, "failed to persist snapshot push failure")
+			return ctrl.Result{Requeue: true}, err
+		}
+		return ctrl.Result{}, nil
+	}
+
+	if err := db.Model(&model.SnapshotOperation{}).
+		Where("id = ?", snapshot.ID).
+		Update("status", jobStatus).Error; err != nil {
+		logger.Error(err, "snapshot operation status update failed")
+		return ctrl.Result{Requeue: true}, err
+	}
+	return ctrl.Result{}, nil
+}
+
 func (r *BuildKitReconciler) handleJobNotFound(ctx context.Context, jobName string) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	logger.Info("Job not found in k8s, maybe deleted by user or automatically deleted by k8s: " + jobName)
 
 	k := query.Kaniko
+	db := k.WithContext(ctx).UnderlyingDB().Session(&gorm.Session{NewDB: true})
+	var snapshot model.SnapshotOperation
+	if snapshotErr := db.Where("image_pack_name = ?", jobName).First(&snapshot).Error; snapshotErr == nil {
+		if snapshot.Status.IsTerminal() {
+			logger.Info("snapshot operation already in terminal state: " + string(snapshot.Status))
+			return ctrl.Result{}, nil
+		}
+		if snapshotOperationStage(&snapshot) == model.SnapshotStageFinalizing {
+			if _, err := r.imageBuildFinalizer.Finalize(ctx, snapshot.ImagePackName); err != nil {
+				logger.Error(err, "failed to recover finalized snapshot after Job deletion")
+				return ctrl.Result{Requeue: true}, err
+			}
+			return ctrl.Result{}, nil
+		}
+		if err := db.Model(&model.SnapshotOperation{}).
+			Where("id = ?", snapshot.ID).
+			Update("status", model.BuildJobCanceled).Error; err != nil {
+			logger.Error(err, "failed to update snapshot operation status to canceled")
+			return ctrl.Result{Requeue: true}, err
+		}
+		logger.Info("updated snapshot operation status to canceled: " + jobName)
+		return ctrl.Result{}, nil
+	} else if !errors.Is(snapshotErr, gorm.ErrRecordNotFound) {
+		logger.Error(snapshotErr, "unable to fetch snapshot operation in database")
+		return ctrl.Result{Requeue: true}, snapshotErr
+	}
+
 	kaniko, err := k.WithContext(ctx).Where(k.ImagePackName.Eq(jobName)).First()
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -206,25 +307,10 @@ func (r *BuildKitReconciler) handleJobNotFound(ctx context.Context, jobName stri
 		logger.Error(err, "unable to fetch kaniko record in database")
 		return ctrl.Result{Requeue: true}, err
 	}
-	stage := model.SnapshotStage("")
-	if kaniko.BuildSource == model.Snapshot {
-		var snapshot model.SnapshotOperation
-		if snapshotErr := k.WithContext(ctx).UnderlyingDB().Session(&gorm.Session{NewDB: true}).
-			Where("image_pack_name = ?", kaniko.ImagePackName).First(&snapshot).Error; snapshotErr == nil {
-			stage = snapshotOperationStage(&snapshot)
-		}
-	}
-	if kaniko.Status == model.BuildJobFinished ||
-		(kaniko.BuildSource == model.Snapshot && stage == model.SnapshotStageFinalizing) {
-		if _, err = r.imageBuildFinalizer.Finalize(ctx, kaniko.ImagePackName); err != nil {
-			logger.Error(err, "failed to recover finalized image after Job deletion")
-			return ctrl.Result{Requeue: true}, err
-		}
-		return ctrl.Result{}, nil
-	}
 
 	// 如果数据库记录中，任务已经处于终止态，则无需更新状态
-	if kaniko.Status == model.BuildJobFailed ||
+	if kaniko.Status == model.BuildJobFinished ||
+		kaniko.Status == model.BuildJobFailed ||
 		kaniko.Status == model.BuildJobCanceled {
 		logger.Info("kaniko already in terminal state: " + string(kaniko.Status))
 		return ctrl.Result{}, nil
@@ -285,11 +371,7 @@ func (r *BuildKitReconciler) updateKanikoStatus(ctx context.Context, kaniko *mod
 	_, err := k.WithContext(ctx).
 		Where(k.ImagePackName.Eq(kaniko.ImagePackName)).
 		Update(k.Status, status)
-	if err != nil || kaniko.BuildSource != model.Snapshot {
-		return err
-	}
-	return k.WithContext(ctx).UnderlyingDB().Session(&gorm.Session{NewDB: true}).Model(&model.SnapshotOperation{}).
-		Where("image_pack_name = ?", kaniko.ImagePackName).Update("status", status).Error
+	return err
 }
 
 func snapshotOperationStage(operation *model.SnapshotOperation) model.SnapshotStage {

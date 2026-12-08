@@ -242,63 +242,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/internal/v1/node-snapshot-agents/{nodeName}/heartbeat": {
-            "put": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Node Snapshot Internal"
-                ],
-                "summary": "Record a node Snapshot Agent heartbeat",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Kubernetes node name",
-                        "name": "nodeName",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Agent identity",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotAgentHeartbeatAcknowledgement"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
-                        }
-                    }
-                }
-            }
-        },
         "/internal/v1/node-snapshots/register": {
             "post": {
                 "security": [
@@ -393,6 +336,63 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/snapshotds/{nodeName}/heartbeat": {
+            "put": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Node Snapshot Internal"
+                ],
+                "summary": "Record a node Snapshot Daemon heartbeat",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Kubernetes node name",
+                        "name": "nodeName",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Agent identity",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotDaemonHeartbeatRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotDaemonHeartbeatAcknowledgement"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-any"
                         }
@@ -3494,7 +3494,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/v1/admin/snapshot-agents": {
+        "/v1/admin/snapshot-daemons": {
             "get": {
                 "security": [
                     {
@@ -3507,12 +3507,12 @@ const docTemplate = `{
                 "tags": [
                     "Snapshot Admin"
                 ],
-                "summary": "List node Snapshot Agents as an administrator",
+                "summary": "List node Snapshot Daemons as an administrator",
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotAgentInfo"
+                            "$ref": "#/definitions/github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotDaemonInfo"
                         }
                     },
                     "500": {
@@ -12753,7 +12753,7 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotAgentInfo": {
+        "github_com_raids-lab_crater_internal_resputil.Response-array_github_com_raids-lab_crater_internal_service_SnapshotDaemonInfo": {
             "type": "object",
             "properties": {
                 "code": {
@@ -12763,7 +12763,7 @@ const docTemplate = `{
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentInfo"
+                        "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotDaemonInfo"
                     }
                 },
                 "msg": {
@@ -13032,7 +13032,7 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotAgentHeartbeatAcknowledgement": {
+        "github_com_raids-lab_crater_internal_resputil.Response-github_com_raids-lab_crater_internal_service_SnapshotDaemonHeartbeatAcknowledgement": {
             "type": "object",
             "properties": {
                 "code": {
@@ -13040,7 +13040,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "data": {
-                    "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatAcknowledgement"
+                    "$ref": "#/definitions/github_com_raids-lab_crater_internal_service.SnapshotDaemonHeartbeatAcknowledgement"
                 },
                 "msg": {
                     "type": "string"
@@ -13921,7 +13921,7 @@ const docTemplate = `{
                 "SnapshotActionRetry"
             ]
         },
-        "github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatAcknowledgement": {
+        "github_com_raids-lab_crater_internal_service.SnapshotDaemonHeartbeatAcknowledgement": {
             "type": "object",
             "properties": {
                 "heartbeatIntervalSeconds": {
@@ -13935,14 +13935,14 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_raids-lab_crater_internal_service.SnapshotAgentHeartbeatRequest": {
+        "github_com_raids-lab_crater_internal_service.SnapshotDaemonHeartbeatRequest": {
             "type": "object",
             "required": [
-                "agentVersion",
+                "daemonVersion",
                 "mode"
             ],
             "properties": {
-                "agentVersion": {
+                "daemonVersion": {
                     "type": "string",
                     "maxLength": 64
                 },
@@ -13955,10 +13955,10 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_raids-lab_crater_internal_service.SnapshotAgentInfo": {
+        "github_com_raids-lab_crater_internal_service.SnapshotDaemonInfo": {
             "type": "object",
             "properties": {
-                "agentVersion": {
+                "daemonVersion": {
                     "type": "string"
                 },
                 "lastHeartbeatAt": {
@@ -14104,10 +14104,6 @@ const docTemplate = `{
                 "podUID"
             ],
             "properties": {
-                "agentVersion": {
-                    "type": "string",
-                    "maxLength": 64
-                },
                 "capturedAt": {
                     "type": "string"
                 },
@@ -14117,6 +14113,10 @@ const docTemplate = `{
                 "containerName": {
                     "type": "string",
                     "maxLength": 63
+                },
+                "daemonVersion": {
+                    "type": "string",
+                    "maxLength": 64
                 },
                 "exitCode": {
                     "type": "integer"

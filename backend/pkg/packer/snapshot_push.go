@@ -43,17 +43,17 @@ func (b *imagePacker) CreateSnapshotPush(ctx context.Context, data *SnapshotPush
 		return err
 	}
 	cfg := config.GetConfig()
-	agentImage := strings.TrimSpace(cfg.Registry.BuildTools.Images.SnapshotAgent)
+	agentImage := strings.TrimSpace(cfg.Registry.BuildTools.Images.SnapshotDaemon)
 	if agentImage == "" {
-		return fmt.Errorf("snapshot Agent image is not configured")
+		return fmt.Errorf("snapshot daemon image is not configured")
 	}
 	job := generateSnapshotPushJob(
 		data,
 		cfg.Namespaces.Job,
 		agentImage,
 		cfg.Secrets.ImagePullSecretName,
-		cfg.SnapshotAgentContainerdSocket(),
-		cfg.SnapshotAgentContainerdNamespace(),
+		cfg.SnapshotDaemonContainerdSocket(),
+		cfg.SnapshotDaemonContainerdNamespace(),
 	)
 	return b.createSnapshotPushJob(ctx, job)
 }
@@ -99,8 +99,8 @@ func generateSnapshotPushJob(
 	pushContainer := corev1.Container{
 		Name:    "push-snapshot",
 		Image:   agentImage,
-		Command: []string{"/usr/local/bin/node-snapshot-agent"},
-		Args: snapshotAgentPushArgs(
+		Command: []string{"/usr/local/bin/snapshotd"},
+		Args: snapshotdPushArgs(
 			data.LocalReference, data.ImageLink, containerdSocket, runtimeNamespace,
 		),
 		VolumeMounts: []corev1.VolumeMount{
@@ -134,7 +134,7 @@ func generateSnapshotPushJob(
 				Spec: corev1.PodSpec{
 					Containers:                   []corev1.Container{pushContainer},
 					Volumes:                      snapshotPushVolumes(containerdSocket),
-					ImagePullSecrets:             snapshotAgentImagePullSecrets(imagePullSecretName),
+					ImagePullSecrets:             snapshotDaemonImagePullSecrets(imagePullSecretName),
 					RestartPolicy:                corev1.RestartPolicyNever,
 					Tolerations:                  data.Tolerations,
 					Affinity:                     requiredNodeAffinity(data.NodeName),
@@ -148,7 +148,7 @@ func generateSnapshotPushJob(
 	}
 }
 
-func snapshotAgentImagePullSecrets(name string) []corev1.LocalObjectReference {
+func snapshotDaemonImagePullSecrets(name string) []corev1.LocalObjectReference {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil
@@ -156,13 +156,14 @@ func snapshotAgentImagePullSecrets(name string) []corev1.LocalObjectReference {
 	return []corev1.LocalObjectReference{{Name: name}}
 }
 
-func snapshotAgentPushArgs(localReference, imageLink, containerdSocket, runtimeNamespace string) []string {
+func snapshotdPushArgs(localReference, imageLink, containerdSocket, runtimeNamespace string) []string {
 	return []string{
 		"push",
 		"--containerd-socket", containerdSocket,
 		"--containerd-namespace", runtimeNamespace,
 		"--local-reference", localReference,
 		"--remote-reference", imageLink,
+		"--timeout", "25m",
 		"--max-attempts", "1",
 	}
 }

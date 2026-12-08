@@ -69,36 +69,36 @@ func TestSnapshotOperationMigrationAndRollback(t *testing.T) {
 	}
 }
 
-func TestSnapshotAgentStatusMigrationAndRollback(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:snapshot_agent_status_migration?mode=memory&cache=shared"), &gorm.Config{})
+func TestSnapshotDaemonStatusMigrationAndRollback(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:snapshot_daemon_status_migration?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 
-	migration := snapshotAgentStatusMigration()
+	migration := snapshotDaemonStatusMigration()
 	if err := migration.Migrate(db); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	if err := migration.Migrate(db); err != nil {
 		t.Fatalf("idempotent migrate: %v", err)
 	}
-	if !db.Migrator().HasTable(&model.SnapshotAgentStatus{}) {
-		t.Fatal("snapshot agent status table is missing")
+	if !db.Migrator().HasTable(&model.SnapshotDaemonStatus{}) {
+		t.Fatal("snapshot daemon status table is missing")
 	}
-	for _, field := range []string{"NodeName", "AgentVersion", "Mode", "LastHeartbeatAt"} {
-		if !db.Migrator().HasColumn(&model.SnapshotAgentStatus{}, field) {
-			t.Fatalf("snapshot agent status is missing %s", field)
+	for _, field := range []string{"NodeName", "DaemonVersion", "Mode", "LastHeartbeatAt"} {
+		if !db.Migrator().HasColumn(&model.SnapshotDaemonStatus{}, field) {
+			t.Fatalf("snapshot daemon status is missing %s", field)
 		}
 	}
 
-	first := model.SnapshotAgentStatus{
-		NodeName: "node-a", AgentVersion: "v1", Mode: "capture", LastHeartbeatAt: time.Now().UTC(),
+	first := model.SnapshotDaemonStatus{
+		NodeName: "node-a", DaemonVersion: "v1", Mode: "capture", LastHeartbeatAt: time.Now().UTC(),
 	}
 	if err := db.Create(&first).Error; err != nil {
 		t.Fatalf("create first node status: %v", err)
 	}
-	duplicate := model.SnapshotAgentStatus{
-		NodeName: "node-a", AgentVersion: "v2", Mode: "capture", LastHeartbeatAt: time.Now().UTC(),
+	duplicate := model.SnapshotDaemonStatus{
+		NodeName: "node-a", DaemonVersion: "v2", Mode: "capture", LastHeartbeatAt: time.Now().UTC(),
 	}
 	if err := db.Create(&duplicate).Error; err == nil {
 		t.Fatal("duplicate node name was accepted")
@@ -110,8 +110,36 @@ func TestSnapshotAgentStatusMigrationAndRollback(t *testing.T) {
 	if err := migration.Rollback(db); err != nil {
 		t.Fatalf("idempotent rollback: %v", err)
 	}
-	if db.Migrator().HasTable(&model.SnapshotAgentStatus{}) {
-		t.Fatal("snapshot agent status table remains after rollback")
+	if db.Migrator().HasTable(&model.SnapshotDaemonStatus{}) {
+		t.Fatal("snapshot daemon status table remains after rollback")
+	}
+}
+
+func TestSnapshotDaemonStatusMigrationUpgradesLegacyTable(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:snapshot_daemon_status_legacy_upgrade?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.Exec(
+		`CREATE TABLE snapshot_agent_statuses (id integer primary key, node_name text unique, agent_version text, mode text, last_heartbeat_at datetime, created_at datetime, updated_at datetime)`,
+	).Error; err != nil {
+		t.Fatalf("create legacy snapshot_agent_statuses: %v", err)
+	}
+	if err := db.Exec(
+		`INSERT INTO snapshot_agent_statuses (node_name, agent_version, mode, last_heartbeat_at) VALUES ('node-legacy', 'v0', 'observe', '2026-11-18 12:00:00')`,
+	).Error; err != nil {
+		t.Fatalf("seed legacy snapshot_agent_statuses: %v", err)
+	}
+	migration := snapshotDaemonStatusMigration()
+	if err := migration.Migrate(db); err != nil {
+		t.Fatalf("migrate from legacy table: %v", err)
+	}
+	var migrated model.SnapshotDaemonStatus
+	if err := db.Where("node_name = ?", "node-legacy").First(&migrated).Error; err != nil {
+		t.Fatalf("load migrated legacy row: %v", err)
+	}
+	if migrated.DaemonVersion != "v0" || migrated.Mode != "observe" {
+		t.Fatalf("migrated legacy row = %+v, want v0/observe", migrated)
 	}
 }
 

@@ -14,14 +14,14 @@ import (
 )
 
 const (
-	UIDSourceDefault                              = "default"
-	UIDSourceNone                                 = "none"
-	UIDSourceLDAP                                 = "ldap"
-	UIDSourceRID                                  = "rid"
-	UIDSourceExternal                             = "external"
-	DefaultTensorboardIdleTimeoutSeconds    int64 = 16 * 60 * 60
-	defaultSnapshotAgentContainerdSocket          = "/run/containerd/containerd.sock"
-	defaultSnapshotAgentContainerdNamespace       = "k8s.io"
+	UIDSourceDefault                               = "default"
+	UIDSourceNone                                  = "none"
+	UIDSourceLDAP                                  = "ldap"
+	UIDSourceRID                                   = "rid"
+	UIDSourceExternal                              = "external"
+	DefaultTensorboardIdleTimeoutSeconds     int64 = 16 * 60 * 60
+	defaultSnapshotDaemonContainerdSocket          = "/run/containerd/containerd.sock"
+	defaultSnapshotDaemonContainerdNamespace       = "k8s.io"
 )
 
 // ImagePullSecret identifies a Kubernetes pull secret in the workload namespace.
@@ -311,18 +311,18 @@ type Config struct {
 				// Required if Registry.Enable is true.
 				Nerdctl string `json:"nerdctl"`
 
-				// SnapshotAgent is the image used by short-lived automatic Snapshot push Jobs.
+				// SnapshotDaemon is the image used by short-lived automatic Snapshot push Jobs.
 				// Optional until automatic Snapshot is enabled.
-				SnapshotAgent string `json:"snapshotAgent"`
+				SnapshotDaemon string `json:"snapshotDaemon"`
 
 				// Envd image for environment-based development builds.
 				// Required if Registry.Enable is true.
 				Envd string `json:"envd"`
 			} `json:"images"`
 
-			// SnapshotAgent contains node-runtime settings shared by the long-running
+			// SnapshotDaemon contains node-runtime settings shared by the long-running
 			// Agent and Backend-created short-lived push Jobs.
-			SnapshotAgent struct {
+			SnapshotDaemon struct {
 				// ContainerdSocket is the absolute host path to the containerd socket.
 				// Optional: Defaults to /run/containerd/containerd.sock.
 				ContainerdSocket string `json:"containerdSocket"`
@@ -330,7 +330,7 @@ type Config struct {
 				// ContainerdNamespace is the containerd namespace containing Kubernetes images.
 				// Optional: Defaults to k8s.io.
 				ContainerdNamespace string `json:"containerdNamespace"`
-			} `json:"snapshotAgent"`
+			} `json:"snapshotDaemon"`
 		} `json:"buildTools"`
 	} `json:"registry"`
 
@@ -494,23 +494,23 @@ type Config struct {
 	} `json:"schedulerPlugins"`
 }
 
-// SnapshotAgentContainerdSocket returns the configured Linux socket path or its safe default.
-func (c *Config) SnapshotAgentContainerdSocket() string {
-	if value := strings.TrimSpace(c.Registry.BuildTools.SnapshotAgent.ContainerdSocket); value != "" {
+// SnapshotDaemonContainerdSocket returns the configured Linux socket path or its safe default.
+func (c *Config) SnapshotDaemonContainerdSocket() string {
+	if value := strings.TrimSpace(c.Registry.BuildTools.SnapshotDaemon.ContainerdSocket); value != "" {
 		return path.Clean(value)
 	}
-	return defaultSnapshotAgentContainerdSocket
+	return defaultSnapshotDaemonContainerdSocket
 }
 
-// SnapshotAgentContainerdNamespace returns the configured runtime namespace or its safe default.
-func (c *Config) SnapshotAgentContainerdNamespace() string {
-	if value := strings.TrimSpace(c.Registry.BuildTools.SnapshotAgent.ContainerdNamespace); value != "" {
+// SnapshotDaemonContainerdNamespace returns the configured runtime namespace or its safe default.
+func (c *Config) SnapshotDaemonContainerdNamespace() string {
+	if value := strings.TrimSpace(c.Registry.BuildTools.SnapshotDaemon.ContainerdNamespace); value != "" {
 		return value
 	}
-	return defaultSnapshotAgentContainerdNamespace
+	return defaultSnapshotDaemonContainerdNamespace
 }
 
-func validSnapshotAgentContainerdNamespace(value string) bool {
+func validSnapshotDaemonContainerdNamespace(value string) bool {
 	if value == "" {
 		return false
 	}
@@ -524,18 +524,18 @@ func validSnapshotAgentContainerdNamespace(value string) bool {
 	return true
 }
 
-func (c *Config) snapshotAgentRuntimeValidationErrors() []string {
+func (c *Config) snapshotDaemonRuntimeValidationErrors() []string {
 	if !c.Registry.Enable {
 		return nil
 	}
 	errors := []string{}
-	if socket := strings.TrimSpace(c.Registry.BuildTools.SnapshotAgent.ContainerdSocket); socket != "" &&
+	if socket := strings.TrimSpace(c.Registry.BuildTools.SnapshotDaemon.ContainerdSocket); socket != "" &&
 		!path.IsAbs(socket) {
-		errors = append(errors, "registry.buildTools.snapshotAgent.containerdSocket must be an absolute Linux path")
+		errors = append(errors, "registry.buildTools.snapshotDaemon.containerdSocket must be an absolute Linux path")
 	}
-	if namespace := strings.TrimSpace(c.Registry.BuildTools.SnapshotAgent.ContainerdNamespace); namespace != "" &&
-		!validSnapshotAgentContainerdNamespace(namespace) {
-		errors = append(errors, "registry.buildTools.snapshotAgent.containerdNamespace contains unsupported characters")
+	if namespace := strings.TrimSpace(c.Registry.BuildTools.SnapshotDaemon.ContainerdNamespace); namespace != "" &&
+		!validSnapshotDaemonContainerdNamespace(namespace) {
+		errors = append(errors, "registry.buildTools.snapshotDaemon.containerdNamespace contains unsupported characters")
 	}
 	return errors
 }
@@ -544,7 +544,7 @@ func (c *Config) snapshotAgentRuntimeValidationErrors() []string {
 //
 //nolint:gocyclo // This is long but simple.
 func (c *Config) ValidateConfig() error {
-	errors := c.snapshotAgentRuntimeValidationErrors()
+	errors := c.snapshotDaemonRuntimeValidationErrors()
 
 	// Validate basic required fields
 	if c.Host == "" {
@@ -867,10 +867,10 @@ func (c *Config) PrintConfig() {
 	// Registry
 	if c.Registry.Enable {
 		klog.Infof("Registry: Enabled (Harbor: %s, User: %s)", c.Registry.Harbor.Server, c.Registry.Harbor.User)
-		klog.Infof("Build Tools: Buildx=%s, Nerdctl=%s, SnapshotAgent=%s, Envd=%s",
+		klog.Infof("Build Tools: Buildx=%s, Nerdctl=%s, SnapshotDaemon=%s, Envd=%s",
 			c.Registry.BuildTools.Images.Buildx,
 			c.Registry.BuildTools.Images.Nerdctl,
-			c.Registry.BuildTools.Images.SnapshotAgent,
+			c.Registry.BuildTools.Images.SnapshotDaemon,
 			c.Registry.BuildTools.Images.Envd)
 		if c.Registry.BuildTools.ProxyConfig.HTTPProxy != "" || c.Registry.BuildTools.ProxyConfig.HTTPSProxy != "" {
 			klog.Infof("Build Proxy: HTTP=%s, HTTPS=%s, NoProxy=%s",

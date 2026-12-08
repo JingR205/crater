@@ -1,0 +1,47 @@
+{{- if and .Values.snapshotDaemon.enabled .Values.snapshotDaemon.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crater-snapshot-daemon
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: crater-snapshot-daemon
+spec:
+  podSelector:
+    matchLabels:
+      app: crater-snapshot-daemon
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: crater-backend
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 8088
+    - {{- with .Values.snapshotDaemon.networkPolicy.apiServerCIDRs }}
+      to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - namespaceSelector:
+            {{- toYaml .Values.snapshotDaemon.networkPolicy.dnsNamespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml .Values.snapshotDaemon.networkPolicy.dnsPodSelector | nindent 12 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}

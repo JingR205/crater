@@ -199,14 +199,14 @@ registry:
       # Nerdctl image for containerd-based builds
       # Required if Registry.Enable is true
       nerdctl: ghcr.io/raids-lab/envd-client:latest
-      # Node Snapshot Agent image used by short-lived automatic Snapshot push Jobs
+      # Crater Snapshot Daemon image used by short-lived automatic Snapshot push Jobs
       # Optional until automatic Snapshot is enabled
-      snapshotAgent: ghcr.io/raids-lab/crater-node-snapshot-agent:latest
+      snapshotDaemon: ghcr.io/raids-lab/crater-snapshot-daemon:latest
       # Envd image for environment-based development builds
       # Required if Registry.Enable is true
       envd: ghcr.io/raids-lab/nerdctl-client:latest
-    # Node runtime settings shared by the Snapshot Agent and temporary push Jobs
-    snapshotAgent:
+    # Node runtime settings shared by the Snapshot Daemon and temporary push Jobs
+    snapshotDaemon:
       # Optional: Defaults to /run/containerd/containerd.sock
       containerdSocket: /run/containerd/containerd.sock
       # Optional: Defaults to k8s.io

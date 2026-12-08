@@ -18,20 +18,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
-	"time"
 )
 
-// CanonicalSnapshotEventKey returns the stable idempotency key shared by the Agent and Backend.
+// CanonicalSnapshotEventKey returns the stable idempotency key shared by snapshotd and Backend.
+// The container ID uniquely identifies one container instance on containerd, so omitting ExitedAt
+// keeps real-time nanosecond events and second-precision Kubernetes scan candidates identical.
 func CanonicalSnapshotEventKey(
 	namespace, podUID, containerName, containerIDHash string,
-	exitedAt time.Time,
 ) string {
 	parts := []string{
 		strings.TrimSpace(namespace),
 		strings.TrimSpace(podUID),
 		strings.TrimSpace(containerName),
 		strings.ToLower(strings.TrimSpace(containerIDHash)),
-		exitedAt.UTC().Format(time.RFC3339Nano),
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:])

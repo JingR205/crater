@@ -32,9 +32,9 @@ func init() {
 	Registers = append(
 		Registers,
 		NewNodeSnapshotMgr,
-		NewNodeSnapshotAgentMgr,
+		NewNodeSnapshotDaemonMgr,
 		NewSnapshotAdminMgr,
-		NewSnapshotAgentAdminMgr,
+		NewSnapshotDaemonAdminMgr,
 	)
 }
 
@@ -53,7 +53,7 @@ func NewNodeSnapshotMgr(conf *RegisterConfig) Manager {
 	return &NodeSnapshotMgr{
 		name:          "internal/v1/node-snapshots",
 		service:       conf.SnapshotService,
-		internalToken: strings.TrimSpace(os.Getenv(service.SnapshotAgentInternalTokenEnv)),
+		internalToken: strings.TrimSpace(os.Getenv(service.SnapshotDaemonInternalTokenEnv)),
 	}
 }
 
@@ -130,65 +130,65 @@ func (mgr *NodeSnapshotMgr) GetStatus(c *gin.Context) {
 }
 
 func (mgr *NodeSnapshotMgr) authenticate(c *gin.Context) bool {
-	return authenticateSnapshotAgent(c, mgr.internalToken)
+	return authenticateSnapshotDaemon(c, mgr.internalToken)
 }
 
-type snapshotAgentHeartbeatService interface {
+type snapshotDaemonHeartbeatService interface {
 	Heartbeat(
 		context.Context,
 		string,
-		*service.SnapshotAgentHeartbeatRequest,
-	) (*service.SnapshotAgentHeartbeatAcknowledgement, error)
+		*service.SnapshotDaemonHeartbeatRequest,
+	) (*service.SnapshotDaemonHeartbeatAcknowledgement, error)
 }
 
-type NodeSnapshotAgentMgr struct {
+type NodeSnapshotDaemonMgr struct {
 	name          string
-	service       snapshotAgentHeartbeatService
+	service       snapshotDaemonHeartbeatService
 	internalToken string
 }
 
-func NewNodeSnapshotAgentMgr(conf *RegisterConfig) Manager {
-	return &NodeSnapshotAgentMgr{
-		name:          "internal/v1/node-snapshot-agents",
+func NewNodeSnapshotDaemonMgr(conf *RegisterConfig) Manager {
+	return &NodeSnapshotDaemonMgr{
+		name:          "internal/v1/snapshotds",
 		service:       conf.SnapshotService,
-		internalToken: strings.TrimSpace(os.Getenv(service.SnapshotAgentInternalTokenEnv)),
+		internalToken: strings.TrimSpace(os.Getenv(service.SnapshotDaemonInternalTokenEnv)),
 	}
 }
 
-func (mgr *NodeSnapshotAgentMgr) GetName() string { return mgr.name }
+func (mgr *NodeSnapshotDaemonMgr) GetName() string { return mgr.name }
 
-func (mgr *NodeSnapshotAgentMgr) RegisterPublic(group *gin.RouterGroup) {
+func (mgr *NodeSnapshotDaemonMgr) RegisterPublic(group *gin.RouterGroup) {
 	group.PUT("/:nodeName/heartbeat", mgr.Heartbeat)
 }
 
-func (mgr *NodeSnapshotAgentMgr) RegisterProtected(_ *gin.RouterGroup) {}
+func (mgr *NodeSnapshotDaemonMgr) RegisterProtected(_ *gin.RouterGroup) {}
 
-func (mgr *NodeSnapshotAgentMgr) RegisterAdmin(_ *gin.RouterGroup) {}
+func (mgr *NodeSnapshotDaemonMgr) RegisterAdmin(_ *gin.RouterGroup) {}
 
-// Heartbeat records Backend-observed liveness for one node Snapshot Agent.
+// Heartbeat records Backend-observed liveness for one node Snapshot Daemon.
 //
-//	@Summary		Record a node Snapshot Agent heartbeat
+//	@Summary		Record a node Snapshot Daemon heartbeat
 //	@Tags			Node Snapshot Internal
 //	@Accept			json
 //	@Produce		json
 //	@Security		Bearer
 //	@Param			nodeName	path		string									true	"Kubernetes node name"
-//	@Param			request		body		service.SnapshotAgentHeartbeatRequest	true	"Agent identity"
-//	@Success		200			{object}	resputil.Response[service.SnapshotAgentHeartbeatAcknowledgement]
+//	@Param			request		body		service.SnapshotDaemonHeartbeatRequest	true	"Agent identity"
+//	@Success		200			{object}	resputil.Response[service.SnapshotDaemonHeartbeatAcknowledgement]
 //	@Failure		400			{object}	resputil.Response[any]
 //	@Failure		401			{object}	resputil.Response[any]
-//	@Router			/internal/v1/node-snapshot-agents/{nodeName}/heartbeat [put]
-func (mgr *NodeSnapshotAgentMgr) Heartbeat(c *gin.Context) {
-	if !authenticateSnapshotAgent(c, mgr.internalToken) {
+//	@Router			/internal/v1/snapshotds/{nodeName}/heartbeat [put]
+func (mgr *NodeSnapshotDaemonMgr) Heartbeat(c *gin.Context) {
+	if !authenticateSnapshotDaemon(c, mgr.internalToken) {
 		return
 	}
 	if mgr.service == nil {
-		resputil.HandleError(c, bizerr.ServiceError.ServiceUnavailable.New("snapshot Agent service is unavailable"))
+		resputil.HandleError(c, bizerr.ServiceError.ServiceUnavailable.New("snapshot daemon service is unavailable"))
 		return
 	}
-	var req service.SnapshotAgentHeartbeatRequest
+	var req service.SnapshotDaemonHeartbeatRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		resputil.HandleError(c, bizerr.BadRequest.InvalidRequest.Wrap(err, "invalid Snapshot Agent heartbeat"))
+		resputil.HandleError(c, bizerr.BadRequest.InvalidRequest.Wrap(err, "invalid Snapshot Daemon heartbeat"))
 		return
 	}
 	result, err := mgr.service.Heartbeat(c.Request.Context(), c.Param("nodeName"), &req)
@@ -199,11 +199,11 @@ func (mgr *NodeSnapshotAgentMgr) Heartbeat(c *gin.Context) {
 	resputil.Success(c, result)
 }
 
-func authenticateSnapshotAgent(c *gin.Context, internalToken string) bool {
+func authenticateSnapshotDaemon(c *gin.Context, internalToken string) bool {
 	if snapshotauth.Authenticate(c.GetHeader("Authorization"), internalToken) {
 		return true
 	}
-	resputil.HandleError(c, bizerr.Auth.TokenInvalid.New("invalid Snapshot Agent token"))
+	resputil.HandleError(c, bizerr.Auth.TokenInvalid.New("invalid Snapshot Daemon token"))
 	c.Abort()
 	return false
 }
@@ -267,44 +267,44 @@ func (mgr *SnapshotAdminMgr) List(c *gin.Context) {
 	resputil.Success(c, page)
 }
 
-type snapshotAgentAdminService interface {
-	AdminListAgents(context.Context) ([]service.SnapshotAgentInfo, error)
+type snapshotDaemonAdminService interface {
+	AdminListDaemons(context.Context) ([]service.SnapshotDaemonInfo, error)
 }
 
-type SnapshotAgentAdminMgr struct {
+type SnapshotDaemonAdminMgr struct {
 	name    string
-	service snapshotAgentAdminService
+	service snapshotDaemonAdminService
 }
 
-func NewSnapshotAgentAdminMgr(conf *RegisterConfig) Manager {
-	return &SnapshotAgentAdminMgr{name: "snapshot-agents", service: conf.SnapshotService}
+func NewSnapshotDaemonAdminMgr(conf *RegisterConfig) Manager {
+	return &SnapshotDaemonAdminMgr{name: "snapshot-daemons", service: conf.SnapshotService}
 }
 
-func (mgr *SnapshotAgentAdminMgr) GetName() string { return mgr.name }
+func (mgr *SnapshotDaemonAdminMgr) GetName() string { return mgr.name }
 
-func (mgr *SnapshotAgentAdminMgr) RegisterPublic(_ *gin.RouterGroup) {}
+func (mgr *SnapshotDaemonAdminMgr) RegisterPublic(_ *gin.RouterGroup) {}
 
-func (mgr *SnapshotAgentAdminMgr) RegisterProtected(_ *gin.RouterGroup) {}
+func (mgr *SnapshotDaemonAdminMgr) RegisterProtected(_ *gin.RouterGroup) {}
 
-func (mgr *SnapshotAgentAdminMgr) RegisterAdmin(group *gin.RouterGroup) {
+func (mgr *SnapshotDaemonAdminMgr) RegisterAdmin(group *gin.RouterGroup) {
 	group.GET("", mgr.List)
 }
 
-// List returns the last Backend-observed heartbeat for every known Snapshot Agent.
+// List returns the last Backend-observed heartbeat for every known Snapshot Daemon.
 //
-//	@Summary	List node Snapshot Agents as an administrator
+//	@Summary	List node Snapshot Daemons as an administrator
 //	@Tags		Snapshot Admin
 //	@Produce	json
 //	@Security	Bearer
-//	@Success	200	{object}	resputil.Response[[]service.SnapshotAgentInfo]
+//	@Success	200	{object}	resputil.Response[[]service.SnapshotDaemonInfo]
 //	@Failure	500	{object}	resputil.Response[any]
-//	@Router		/v1/admin/snapshot-agents [get]
-func (mgr *SnapshotAgentAdminMgr) List(c *gin.Context) {
+//	@Router		/v1/admin/snapshot-daemons [get]
+func (mgr *SnapshotDaemonAdminMgr) List(c *gin.Context) {
 	if mgr.service == nil {
-		resputil.HandleError(c, bizerr.ServiceError.ServiceUnavailable.New("snapshot Agent service is unavailable"))
+		resputil.HandleError(c, bizerr.ServiceError.ServiceUnavailable.New("snapshot daemon service is unavailable"))
 		return
 	}
-	agents, err := mgr.service.AdminListAgents(c.Request.Context())
+	agents, err := mgr.service.AdminListDaemons(c.Request.Context())
 	if err != nil {
 		resputil.HandleError(c, err)
 		return

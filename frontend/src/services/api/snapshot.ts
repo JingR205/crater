@@ -34,9 +34,9 @@ export interface AdminSnapshotPage {
   pageSize: number
 }
 
-export interface SnapshotAgent {
+export interface SnapshotDaemon {
   nodeName: string
-  agentVersion: string
+  daemonVersion: string
   mode: string
   lastHeartbeatAt: string
   online: boolean
@@ -45,5 +45,5 @@ export interface SnapshotAgent {
 export const apiAdminGetSnapshots = (page = 1, pageSize = 20) =>
   apiV1Get<IResponse<AdminSnapshotPage>>(`admin/snapshots?page=${page}&pageSize=${pageSize}`)
 
-export const apiAdminGetSnapshotAgents = () =>
-  apiV1Get<IResponse<SnapshotAgent[]>>('admin/snapshot-agents')
+export const apiAdminGetSnapshotDaemons = () =>
+  apiV1Get<IResponse<SnapshotDaemon[]>>('admin/snapshot-daemons')

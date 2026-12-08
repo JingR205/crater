@@ -17,7 +17,7 @@ import {
 
 import PageTitle from '@/components/layout/page-title'
 
-import { apiAdminGetSnapshotAgents, apiAdminGetSnapshots } from '@/services/api/snapshot'
+import { apiAdminGetSnapshotDaemons, apiAdminGetSnapshots } from '@/services/api/snapshot'
 
 export const Route = createFileRoute('/admin/snapshots/')({
   component: SnapshotOperationsPage,
@@ -30,14 +30,14 @@ function SnapshotOperationsPage() {
     queryFn: () => apiAdminGetSnapshots().then((response) => response.data),
     refetchInterval: 15_000,
   })
-  const agentsQuery = useQuery({
-    queryKey: ['admin', 'snapshot-agents'],
-    queryFn: () => apiAdminGetSnapshotAgents().then((response) => response.data),
+  const daemonsQuery = useQuery({
+    queryKey: ['admin', 'snapshot-daemons'],
+    queryFn: () => apiAdminGetSnapshotDaemons().then((response) => response.data),
     refetchInterval: 15_000,
   })
 
   const snapshots = snapshotsQuery.data?.items ?? []
-  const agents = agentsQuery.data ?? []
+  const daemons = daemonsQuery.data ?? []
 
   return (
     <div className="space-y-4">
@@ -46,14 +46,14 @@ function SnapshotOperationsPage() {
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-base">{t('snapshotAdmin.agents')}</CardTitle>
+            <CardTitle className="text-base">{t('snapshotAdmin.daemons')}</CardTitle>
             <ServerIcon className="text-muted-foreground size-5" />
           </CardHeader>
           <CardContent>
-            <div className="text-3xl font-semibold">{agents.length}</div>
+            <div className="text-3xl font-semibold">{daemons.length}</div>
             <p className="text-muted-foreground mt-1 text-sm">
-              {t('snapshotAdmin.agentsOnline', {
-                online: agents.filter((agent) => agent.online).length,
+              {t('snapshotAdmin.daemonsOnline', {
+                online: daemons.filter((daemon) => daemon.online).length,
               })}
             </p>
           </CardContent>
@@ -74,7 +74,7 @@ function SnapshotOperationsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>{t('snapshotAdmin.agentStatus')}</CardTitle>
+          <CardTitle>{t('snapshotAdmin.daemonStatus')}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="overflow-hidden rounded-md border">
@@ -89,26 +89,26 @@ function SnapshotOperationsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {agents.map((agent) => (
-                  <TableRow key={agent.nodeName}>
-                    <TableCell className="font-medium">{agent.nodeName}</TableCell>
-                    <TableCell>{agent.agentVersion}</TableCell>
-                    <TableCell>{agent.mode}</TableCell>
+                {daemons.map((daemon) => (
+                  <TableRow key={daemon.nodeName}>
+                    <TableCell className="font-medium">{daemon.nodeName}</TableCell>
+                    <TableCell>{daemon.daemonVersion}</TableCell>
+                    <TableCell>{daemon.mode}</TableCell>
                     <TableCell>
-                      {format(new Date(agent.lastHeartbeatAt), 'yyyy-MM-dd HH:mm:ss')}
+                      {format(new Date(daemon.lastHeartbeatAt), 'yyyy-MM-dd HH:mm:ss')}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={agent.online ? 'default' : 'secondary'}>
-                        {agent.online ? <CheckCircle2Icon /> : <CircleAlertIcon />}
-                        {agent.online ? t('snapshotAdmin.online') : t('snapshotAdmin.offline')}
+                      <Badge variant={daemon.online ? 'default' : 'secondary'}>
+                        {daemon.online ? <CheckCircle2Icon /> : <CircleAlertIcon />}
+                        {daemon.online ? t('snapshotAdmin.online') : t('snapshotAdmin.offline')}
                       </Badge>
                     </TableCell>
                   </TableRow>
                 ))}
-                {!agentsQuery.isLoading && agents.length === 0 && (
+                {!daemonsQuery.isLoading && daemons.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={5} className="text-muted-foreground h-20 text-center">
-                      {t('snapshotAdmin.noAgents')}
+                      {t('snapshotAdmin.noDaemons')}
                     </TableCell>
                   </TableRow>
                 )}
@@ -143,13 +143,14 @@ function SnapshotOperationsPage() {
                     <TableCell>{snapshot.sourceNodeName ?? '—'}</TableCell>
                     <TableCell>
                       {snapshot.status === 'Finished' && snapshot.imageLink ? (
-                        <Link
-                          to="/admin/env/registry/$name"
-                          params={{ name: snapshot.operationID }}
-                          className="text-primary hover:underline"
-                        >
-                          {t('snapshotAdmin.viewImage')}
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">
+                            {snapshot.imageLink}
+                          </code>
+                          <Link to="/admin/env/images" className="text-primary hover:underline">
+                            {t('snapshotAdmin.viewImage')}
+                          </Link>
+                        </div>
                       ) : (
                         '—'
                       )}

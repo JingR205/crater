@@ -79,12 +79,12 @@ Generate backend config with images from top-level images section
   {{- $_ := set $buildTools "images" (dict 
     "buildx" (printf "%s:%s" .Values.images.buildx.repository .Values.images.buildx.tag)
     "nerdctl" (printf "%s:%s" .Values.images.nerdctl.repository .Values.images.nerdctl.tag)
-    "snapshotAgent" (printf "%s:%s" .Values.images.nodeSnapshotAgent.repository .Values.images.nodeSnapshotAgent.tag)
+    "snapshotDaemon" (printf "%s:%s" .Values.images.snapshotDaemon.repository .Values.images.snapshotDaemon.tag)
     "envd" (printf "%s:%s" .Values.images.envd.repository .Values.images.envd.tag)
   ) -}}
-  {{- $_ := set $buildTools "snapshotAgent" (dict
-    "containerdSocket" .Values.nodeSnapshotAgent.containerdSocket
-    "containerdNamespace" .Values.nodeSnapshotAgent.containerdNamespace
+  {{- $_ := set $buildTools "snapshotDaemon" (dict
+    "containerdSocket" .Values.snapshotDaemon.containerdSocket
+    "containerdNamespace" .Values.snapshotDaemon.containerdNamespace
   ) -}}
   {{- $_ := set $config.registry "buildTools" $buildTools -}}
 {{- end -}}

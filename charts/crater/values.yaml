@@ -36,10 +36,10 @@ images:
     repository: "ghcr.io/raids-lab/crater-agent"
     # -- Crater-Agent image tag
     tag: "latest"
-  nodeSnapshotAgent:
-    # -- Node-side automatic Snapshot Agent image repository
-    repository: "ghcr.io/raids-lab/crater-node-snapshot-agent"
-    # -- Node-side automatic Snapshot Agent image tag
+  snapshotDaemon:
+    # -- Node-side automatic Snapshot Daemon image repository
+    repository: "ghcr.io/raids-lab/crater-snapshot-daemon"
+    # -- Node-side automatic Snapshot Daemon image tag
     tag: "latest"
   backend:
     # -- Backend service image repository
@@ -158,9 +158,9 @@ agent:
       cpu: 500m
       memory: 512Mi
 
-# -- Node-side automatic Snapshot Agent configuration
-nodeSnapshotAgent:
-  # -- Deploy one automatic Snapshot Agent on each eligible node
+# -- Node-side automatic Snapshot Daemon configuration
+snapshotDaemon:
+  # -- Deploy one automatic Snapshot Daemon on each eligible node
   enabled: false
   # -- Agent mode. Use observe for rollout verification and capture only after separate authorization
   mode: observe
@@ -175,13 +175,19 @@ nodeSnapshotAgent:
   # -- Containerd namespace containing Kubernetes containers and images
   containerdNamespace: k8s.io
   # -- Host directory used to persist the Agent queue and recover it after Pod restarts
-  stateHostPath: /var/lib/crater-snapshot-agent
+  stateHostPath: /var/lib/crater-snapshot-daemon
   # -- Host containerd storage path used only for filesystem free-space checks; change it when containerd uses a custom root
   snapshotFilesystemHostPath: /var/lib/containerd
   # -- Internal Backend base URL used for registration, status, and heartbeat requests
   backendURL: http://crater-backend-svc/api
-  # -- Agent heartbeat interval; Backend marks an Agent offline after three intervals
+  # -- Daemon heartbeat interval; Backend marks a node daemon offline after three intervals
   heartbeatInterval: 30s
+  # -- Maximum duration of one local nerdctl commit command (sized for up to 40 GiB layers)
+  captureTimeout: 25m
+  # -- Periodic scan interval to recover missed exited containers still retained on the node
+  scanInterval: 30m
+  # -- Minimum container run duration before interactive crash capture triggers
+  minRunDuration: 30s
   # -- Maximum container writable-layer size eligible for automatic Snapshot, in GiB
   maxSnapshotSizeGiB: 40
   # -- Minimum filesystem space that must remain after capture, in GiB
@@ -189,14 +195,20 @@ nodeSnapshotAgent:
   # -- Maximum number of durable local captures retained per node
   maxQueuedCaptures: 10
   # -- Maximum time an unconfirmed local capture is retained
-  localRetention: 1h
+  localRetention: 1h30m
   # -- Node selector for eligible Snapshot nodes; empty targets every schedulable node
   nodeSelector: {}
-  # -- Tolerations for eligible Snapshot nodes
-  tolerations: []
-  # -- Affinity rules for Snapshot Agent Pods
+  # -- Tolerations for eligible Snapshot nodes (match push Job tolerations for account-dedicated and cordoned nodes)
+  tolerations:
+    - key: crater.raids.io/account
+      operator: Exists
+      effect: NoSchedule
+    - key: node.kubernetes.io/unschedulable
+      operator: Exists
+      effect: NoSchedule
+  # -- Affinity rules for Snapshot Daemon Pods
   affinity: {}
-  # -- NetworkPolicy settings for the Snapshot Agent
+  # -- NetworkPolicy settings for the Snapshot Daemon
   networkPolicy:
     # -- Restrict Agent ingress and egress when the cluster enforces NetworkPolicy
     enabled: true

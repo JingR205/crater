@@ -40,9 +40,12 @@ import (
 )
 
 const (
-	SnapshotAgentInternalTokenEnv = "CRATER_SNAPSHOT_AGENT_INTERNAL_TOKEN" // #nosec G101 -- environment variable name only.
+	SnapshotDaemonInternalTokenEnv = "CRATER_SNAPSHOT_DAEMON_INTERNAL_TOKEN" // #nosec G101 -- environment variable name only.
 
 	SnapshotFailureExpectedTermination    = "ExpectedTermination"
+	SnapshotFailureShortLivedExit         = "ShortLivedExit"
+	SnapshotFailurePodDeleting            = "PodDeleting"
+	SnapshotFailureNonOOMCustomExit       = "NonOOMCustomExit"
 	SnapshotFailureUnsupportedJobTopology = "UnsupportedJobTopology"
 	SnapshotFailureUnsupportedJobType     = "UnsupportedJobType"
 
@@ -51,11 +54,12 @@ const (
 	SnapshotActionAlreadyFinished SnapshotAction = "already_finished"
 	SnapshotActionRetry           SnapshotAction = "retry"
 
-	defaultSnapshotRetention   = time.Hour
-	defaultSnapshotRetry       = 10 * time.Second
-	maximumImageLinkLength     = 128
-	snapshotOperationRetention = 90 * 24 * time.Hour
-	maximumSnapshotOperations  = 10000
+	defaultSnapshotRetention      = 90 * time.Minute
+	defaultSnapshotRetry          = 10 * time.Second
+	defaultSnapshotMinRunDuration = 30 * time.Second
+	maximumImageLinkLength        = 128
+	snapshotOperationRetention    = 90 * 24 * time.Hour
+	maximumSnapshotOperations     = 10000
 )
 
 var (
@@ -79,7 +83,7 @@ type SnapshotRegisterRequest struct {
 	ExitedAt        time.Time `json:"exitedAt" binding:"required"`
 	ObservedReason  string    `json:"observedReason" binding:"max=128"`
 	CapturedAt      time.Time `json:"capturedAt" binding:"required"`
-	AgentVersion    string    `json:"agentVersion" binding:"max=64"`
+	DaemonVersion   string    `json:"daemonVersion" binding:"max=64"`
 }
 
 type SnapshotRegistration struct {
@@ -123,16 +127,18 @@ type SnapshotService struct {
 	workspaceNamespace string
 	registryServer     string
 	localRetention     time.Duration
+	minRunDuration     time.Duration
 	manualImageLink    func(imageLink, username string) (string, error)
 	clock              func() time.Time
 }
 
 type authoritativeSnapshotSource struct {
-	job         model.Job
-	user        model.User
-	jobUID      string
-	skipCode    string
-	skipMessage string
+	job          model.Job
+	user         model.User
+	jobUID       string
+	retryPending bool
+	skipCode     string
+	skipMessage  string
 }
 
 func NewSnapshotService(
@@ -148,6 +154,7 @@ func NewSnapshotService(
 		workspaceNamespace: strings.TrimSpace(workspaceNamespace),
 		registryServer:     strings.TrimSuffix(strings.TrimSpace(registryServer), "/"),
 		localRetention:     defaultSnapshotRetention,
+		minRunDuration:     defaultSnapshotMinRunDuration,
 		clock:              time.Now,
 		manualImageLink: func(imageLink, username string) (string, error) {
 			return utils.GenerateNewImageLinkForDockerfileBuild(imageLink, username, "", "")
@@ -279,6 +286,15 @@ func (s *SnapshotService) Register(
 	if err != nil {
 		return nil, err
 	}
+	if source.retryPending {
+		return &SnapshotRegistration{
+			Action:                SnapshotActionRetry,
+			Status:                model.BuildJobInitial,
+			Stage:                 model.SnapshotStageCaptured,
+			LocalRetentionSeconds: int64(s.localRetention / time.Second),
+			RetryAfterSeconds:     int64(defaultSnapshotRetry / time.Second),
+		}, nil
+	}
 	imageLink, err := s.buildTargetImageLink(source.user.Name, source.job.JobName, canonicalKey)
 	if err != nil {
 		return nil, err
@@ -309,8 +325,7 @@ func (s *SnapshotService) Status(ctx context.Context, operationID string) (*Snap
 		return nil, bizerr.Internal.DatabaseError.Wrap(err, "failed to load snapshot operation")
 	}
 	stage := snapshotOperationStage(&operation)
-	canDelete := operation.Status == model.BuildJobFinished ||
-		(operation.Status == model.BuildJobCanceled && stage == model.SnapshotStageSkipped)
+	canDelete := operation.Status.IsTerminal()
 	response := &SnapshotOperationStatus{
 		OperationID:    operation.ImagePackName,
 		Stage:          stage,
@@ -332,7 +347,6 @@ func CanonicalSnapshotKey(req *SnapshotRegisterRequest) string {
 		req.PodUID,
 		req.ContainerName,
 		req.ContainerIDHash,
-		req.ExitedAt,
 	)
 }
 
@@ -354,7 +368,7 @@ func (s *SnapshotService) normalizeRegisterRequest(
 	req.ContainerIDHash = strings.ToLower(strings.TrimSpace(req.ContainerIDHash))
 	req.LocalReference = strings.TrimSpace(req.LocalReference)
 	req.ObservedReason = strings.TrimSpace(req.ObservedReason)
-	req.AgentVersion = strings.TrimSpace(req.AgentVersion)
+	req.DaemonVersion = strings.TrimSpace(req.DaemonVersion)
 	req.ExitedAt = req.ExitedAt.UTC()
 	req.CapturedAt = req.CapturedAt.UTC()
 
@@ -383,7 +397,7 @@ func (s *SnapshotService) normalizeRegisterRequest(
 	if req.ExitedAt.IsZero() || req.CapturedAt.IsZero() || req.CapturedAt.Before(req.ExitedAt) {
 		return *req, "", bizerr.BadRequest.ParameterError.New("snapshot timestamps are invalid")
 	}
-	if len(req.ObservedReason) > 128 || len(req.AgentVersion) > 64 {
+	if len(req.ObservedReason) > 128 || len(req.DaemonVersion) > 64 {
 		return *req, "", bizerr.BadRequest.ParameterError.New("snapshot metadata exceeds its length limit")
 	}
 	canonicalKey := CanonicalSnapshotKey(req)
@@ -418,7 +432,8 @@ func (s *SnapshotService) resolveAuthoritativeSource(
 	if !containerFound {
 		return nil, bizerr.Conflict.ResourceStatusError.New("source container is not part of the Pod")
 	}
-	if err := verifyContainerStatus(&pod, req.ContainerName, req.ContainerIDHash, req.ExitCode); err != nil {
+	terminated, err := findTerminatedContainerState(&pod, req.ContainerName, req.ContainerIDHash, req.ExitCode)
+	if err != nil {
 		return nil, err
 	}
 
@@ -452,6 +467,11 @@ func (s *SnapshotService) resolveAuthoritativeSource(
 	}
 
 	source := &authoritativeSnapshotSource{job: sourceJob, user: sourceUser, jobUID: jobUID}
+	if !pod.DeletionTimestamp.IsZero() {
+		source.skipCode = SnapshotFailurePodDeleting
+		source.skipMessage = "pods being deleted are not retained for automatic snapshots"
+		return source, nil
+	}
 	if req.ExitCode == 0 {
 		source.skipCode = SnapshotFailureExpectedTermination
 		source.skipMessage = "normal container exit is not retained"
@@ -460,6 +480,20 @@ func (s *SnapshotService) resolveAuthoritativeSource(
 	if !supportsAutomaticSnapshot(sourceJob.JobType) {
 		source.skipCode = SnapshotFailureUnsupportedJobType
 		source.skipMessage = "the source job type does not support automatic snapshots"
+		return source, nil
+	}
+	if terminated == nil {
+		source.retryPending = true
+		return source, nil
+	}
+	if isShortLivedInteractiveExit(sourceJob.JobType, terminated, req.ExitedAt, s.minRunDuration) {
+		source.skipCode = SnapshotFailureShortLivedExit
+		source.skipMessage = "interactive container ran shorter than the minimum snapshot duration"
+		return source, nil
+	}
+	if sourceJob.JobType == model.JobTypeCustom && terminated.Reason != "OOMKilled" {
+		source.skipCode = SnapshotFailureNonOOMCustomExit
+		source.skipMessage = "custom jobs only retain automatic snapshots on OOMKilled"
 		return source, nil
 	}
 	if len(pod.Spec.Containers) != 1 || !singleNodeJob(&sourceJob, req.NodeName) {
@@ -478,21 +512,65 @@ func (s *SnapshotService) resolveAuthoritativeSource(
 	return source, nil
 }
 
-func verifyContainerStatus(pod *corev1.Pod, containerName, expectedHash string, expectedExitCode int32) error {
+func findTerminatedContainerState(
+	pod *corev1.Pod,
+	containerName, expectedHash string,
+	expectedExitCode int32,
+) (*corev1.ContainerStateTerminated, error) {
 	for i := range pod.Status.ContainerStatuses {
 		status := &pod.Status.ContainerStatuses[i]
-		if status.Name != containerName || strings.TrimSpace(status.ContainerID) == "" {
+		if status.Name != containerName {
 			continue
 		}
-		if utils.HashRuntimeContainerID(status.ContainerID) != expectedHash {
-			return bizerr.Conflict.ResourceStatusError.New("source container ID changed")
+		if terminated := status.State.Terminated; terminated != nil {
+			cid := strings.TrimSpace(terminated.ContainerID)
+			if cid == "" {
+				cid = strings.TrimSpace(status.ContainerID)
+			}
+			if cid != "" && utils.HashRuntimeContainerID(cid) != expectedHash {
+				return nil, bizerr.Conflict.ResourceStatusError.New("source container ID changed")
+			}
+			if terminated.ExitCode != expectedExitCode {
+				return nil, bizerr.Conflict.ResourceStatusError.New("source container exit code changed")
+			}
+			return terminated, nil
 		}
-		if status.State.Terminated != nil && status.State.Terminated.ExitCode != expectedExitCode {
-			return bizerr.Conflict.ResourceStatusError.New("source container exit code changed")
+		if last := status.LastTerminationState.Terminated; last != nil {
+			cid := strings.TrimSpace(last.ContainerID)
+			if cid != "" && utils.HashRuntimeContainerID(cid) == expectedHash {
+				if last.ExitCode != expectedExitCode {
+					return nil, bizerr.Conflict.ResourceStatusError.New("source container exit code changed")
+				}
+				return last, nil
+			}
 		}
-		return nil
+		if cid := strings.TrimSpace(status.ContainerID); cid != "" &&
+			utils.HashRuntimeContainerID(cid) != expectedHash {
+			return nil, bizerr.Conflict.ResourceStatusError.New("source container ID changed")
+		}
+		return nil, nil
 	}
-	return nil
+	return nil, nil
+}
+
+func isShortLivedInteractiveExit(
+	jobType model.JobType,
+	terminated *corev1.ContainerStateTerminated,
+	exitedAt time.Time,
+	minRunDuration time.Duration,
+) bool {
+	if (jobType != model.JobTypeJupyter && jobType != model.JobTypeWebIDE) ||
+		minRunDuration <= 0 || terminated == nil || terminated.StartedAt.IsZero() {
+		return false
+	}
+	finishedAt := terminated.FinishedAt.Time
+	if finishedAt.IsZero() {
+		finishedAt = exitedAt
+	}
+	if finishedAt.IsZero() {
+		return false
+	}
+	return finishedAt.Sub(terminated.StartedAt.Time) < minRunDuration
 }
 
 func snapshotJobOwner(pod *corev1.Pod) (*metav1.OwnerReference, error) {
@@ -521,6 +599,9 @@ func singleNodeJob(job *model.Job, nodeName string) bool {
 func countPodsForOwner(pods []corev1.Pod, owner *metav1.OwnerReference) int {
 	count := 0
 	for i := range pods {
+		if !pods[i].DeletionTimestamp.IsZero() {
+			continue
+		}
 		for j := range pods[i].OwnerReferences {
 			candidate := pods[i].OwnerReferences[j]
 			if candidate.Kind == owner.Kind && candidate.Name == owner.Name &&
@@ -656,11 +737,8 @@ func (s *SnapshotService) resumeRegistration(
 	if operation.Status == model.BuildJobFinished {
 		return s.registrationResponse(operation, SnapshotActionAlreadyFinished), nil
 	}
-	if operation.Status == model.BuildJobCanceled && stage == model.SnapshotStageSkipped {
-		return s.registrationResponse(operation, SnapshotActionDiscard), nil
-	}
 	if operation.Status.IsTerminal() {
-		return s.registrationResponse(operation, SnapshotActionRetry), nil
+		return s.registrationResponse(operation, SnapshotActionDiscard), nil
 	}
 	if stage == model.SnapshotStageFinalizing {
 		return s.registrationResponse(operation, SnapshotActionQueued), nil
@@ -673,6 +751,12 @@ func (s *SnapshotService) resumeRegistration(
 		return s.registrationResponse(operation, SnapshotActionRetry), nil
 	}
 	if stage.CanTransitionTo(model.SnapshotStagePushing) {
+		terminalStatuses := []model.BuildStatus{
+			model.BuildJobFinished, model.BuildJobFailed, model.BuildJobCanceled,
+		}
+		allowedStages := []model.SnapshotStage{
+			"", model.SnapshotStageCapturing, model.SnapshotStageCaptured,
+		}
 		updates := map[string]any{
 			"snapshot_stage": model.SnapshotStagePushing,
 			"push_attempts":  gorm.Expr("CASE WHEN push_attempts < 1 THEN 1 ELSE push_attempts END"),
@@ -681,11 +765,19 @@ func (s *SnapshotService) resumeRegistration(
 			updates["status"] = model.BuildJobPending
 		}
 		if err := s.db.WithContext(ctx).Model(&model.SnapshotOperation{}).
-			Where("id = ?", operation.ID).Updates(updates).Error; err != nil {
+			Where("id = ? AND status NOT IN ? AND (snapshot_stage IS NULL OR snapshot_stage IN ?)",
+				operation.ID, terminalStatuses, allowedStages).
+			Updates(updates).Error; err != nil {
 			return nil, bizerr.Internal.DatabaseError.Wrap(err, "failed to update snapshot push stage")
 		}
 		if err := s.db.WithContext(ctx).First(operation, operation.ID).Error; err != nil {
 			return nil, bizerr.Internal.DatabaseError.Wrap(err, "failed to reload snapshot push stage")
+		}
+		if operation.Status == model.BuildJobFinished {
+			return s.registrationResponse(operation, SnapshotActionAlreadyFinished), nil
+		}
+		if operation.Status.IsTerminal() {
+			return s.registrationResponse(operation, SnapshotActionDiscard), nil
 		}
 	}
 	return s.registrationResponse(operation, SnapshotActionQueued), nil

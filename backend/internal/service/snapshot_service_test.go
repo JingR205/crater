@@ -62,19 +62,26 @@ type snapshotPushCreatorStub struct {
 	manualRequests []packer.SnapshotReq
 	totalCalls     int
 	err            error
+	onCreatePush   func(req *packer.SnapshotPushReq)
 }
 
 func (s *snapshotPushCreatorStub) CreateSnapshotPush(_ context.Context, req *packer.SnapshotPushReq) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.totalCalls++
 	if s.err != nil {
-		return s.err
+		err := s.err
+		s.mu.Unlock()
+		return err
 	}
 	if s.requests == nil {
 		s.requests = make(map[string]packer.SnapshotPushReq)
 	}
 	s.requests[req.ImagePackName] = *req
+	hook := s.onCreatePush
+	s.mu.Unlock()
+	if hook != nil {
+		hook(req)
+	}
 	return nil
 }
 
@@ -104,7 +111,7 @@ func (s *snapshotPushCreatorStub) lastManualRequest() (packer.SnapshotReq, bool)
 }
 
 func TestSnapshotServiceCreateManualUsesAuthoritativeMetadata(t *testing.T) {
-	harness := newSnapshotServiceTestHarness(t, model.JobTypeCustom)
+	harness := newRunningSnapshotServiceTestHarness(t, model.JobTypeCustom)
 	harness.service.manualImageLink = func(imageLink, username string) (string, error) {
 		if imageLink != "registry.example/base:latest" || username != "alice" {
 			t.Fatalf("image link input = %q/%q", imageLink, username)
@@ -143,7 +150,7 @@ func TestSnapshotServiceCreateManualUsesAuthoritativeMetadata(t *testing.T) {
 }
 
 func TestSnapshotServiceCreateManualRejectsForeignAccount(t *testing.T) {
-	harness := newSnapshotServiceTestHarness(t, model.JobTypeJupyter)
+	harness := newRunningSnapshotServiceTestHarness(t, model.JobTypeJupyter)
 	_, err := harness.service.CreateManual(t.Context(), ManualSnapshotRequest{
 		JobName: "source-job", UserID: 7, AccountID: 99,
 	})
@@ -224,6 +231,55 @@ func TestSnapshotServiceRegistrationReplaySurvivesPodDeletion(t *testing.T) {
 	}
 }
 
+func TestSnapshotServiceRegisterDiscardsDeletingPodAndNonOOMCustomExit(t *testing.T) {
+	t.Run("pod being deleted is discarded", func(t *testing.T) {
+		harness := newSnapshotServiceTestHarness(t, model.JobTypeJupyter)
+		deleting := harness.pod.DeepCopy()
+		deleting.Finalizers = []string{"crater.raids.io/test-hold"}
+		harness.replacePod(t, deleting)
+		if err := harness.kubeClient.Delete(t.Context(), deleting); err != nil {
+			t.Fatalf("delete pod with finalizer: %v", err)
+		}
+
+		result, err := harness.service.Register(t.Context(), harness.request())
+		if err != nil {
+			t.Fatalf("register deleting pod: %v", err)
+		}
+		if result.Action != SnapshotActionDiscard {
+			t.Fatalf("action = %q, want discard", result.Action)
+		}
+		if harness.pushCreator.uniqueJobs() != 0 {
+			t.Fatalf("push jobs = %d, want 0", harness.pushCreator.uniqueJobs())
+		}
+	})
+
+	t.Run("custom job non-OOM exit is discarded", func(t *testing.T) {
+		harness := newSnapshotServiceTestHarness(t, model.JobTypeCustom)
+		failed := harness.pod.DeepCopy()
+		failed.Status.Phase = corev1.PodFailed
+		failed.Status.ContainerStatuses[0].State.Terminated = &corev1.ContainerStateTerminated{
+			ExitCode: 1,
+			Reason:   "Error",
+		}
+		harness.replacePod(t, failed)
+
+		req := harness.request()
+		req.ExitCode = 1
+		req.ObservedReason = "Error"
+		req.IdempotencyKey = CanonicalSnapshotKey(req)
+		result, err := harness.service.Register(t.Context(), req)
+		if err != nil {
+			t.Fatalf("register custom non-OOM: %v", err)
+		}
+		if result.Action != SnapshotActionDiscard {
+			t.Fatalf("action = %q, want discard", result.Action)
+		}
+		if harness.pushCreator.uniqueJobs() != 0 {
+			t.Fatalf("push jobs = %d, want 0", harness.pushCreator.uniqueJobs())
+		}
+	})
+}
+
 func TestSnapshotServiceConcurrentRegisterCreatesOneOperationAndPushJob(t *testing.T) {
 	harness := newSnapshotServiceTestHarness(t, model.JobTypeJupyter)
 	req := harness.request()
@@ -279,8 +335,29 @@ func TestSnapshotServiceDiscardsExpectedAndUnsupportedCaptures(t *testing.T) {
 	}{
 		{
 			name: "normal exit", jobType: model.JobTypeJupyter,
-			mutate:      func(_ *snapshotServiceTestHarness, req *SnapshotRegisterRequest) { req.ExitCode = 0 },
+			mutate: func(h *snapshotServiceTestHarness, req *SnapshotRegisterRequest) {
+				req.ExitCode = 0
+				h.pod.Status.ContainerStatuses[0].State.Terminated.ExitCode = 0
+				h.pod.Status.ContainerStatuses[0].State.Terminated.Reason = "Completed"
+				h.replacePod(t, h.pod)
+			},
 			failureCode: SnapshotFailureExpectedTermination,
+		},
+		{
+			name: "short-lived interactive exit", jobType: model.JobTypeJupyter,
+			mutate: func(h *snapshotServiceTestHarness, req *SnapshotRegisterRequest) {
+				req.ExitCode = 1
+				req.ObservedReason = "Error"
+				h.pod.Status.ContainerStatuses[0].State.Terminated = &corev1.ContainerStateTerminated{
+					ContainerID: "containerd://container-id",
+					ExitCode:    1,
+					Reason:      "Error",
+					StartedAt:   metav1.NewTime(req.ExitedAt.Add(-10 * time.Second)),
+					FinishedAt:  metav1.NewTime(req.ExitedAt),
+				}
+				h.replacePod(t, h.pod)
+			},
+			failureCode: SnapshotFailureShortLivedExit,
 		},
 		{
 			name: "unsupported job type", jobType: model.JobTypePytorch,
@@ -419,6 +496,116 @@ func TestSnapshotServiceReturnsRetryWhenPushJobCannotBeCreated(t *testing.T) {
 	}
 }
 
+func TestSnapshotServiceRetriesWhenKubeletTerminationStateNotYetPersisted(t *testing.T) {
+	harness := newRunningSnapshotServiceTestHarness(t, model.JobTypeCustom)
+	result, err := harness.service.Register(t.Context(), harness.request())
+	if err != nil {
+		t.Fatalf("register before kubelet terminated state: %v", err)
+	}
+	if result.Action != SnapshotActionRetry || result.RetryAfterSeconds == 0 {
+		t.Fatalf("result = %+v, want retry", result)
+	}
+	if harness.pushCreator.uniqueJobs() != 0 {
+		t.Fatalf("push jobs = %d, want 0", harness.pushCreator.uniqueJobs())
+	}
+	var count int64
+	if err := harness.db.Model(&model.SnapshotOperation{}).Count(&count).Error; err != nil {
+		t.Fatalf("count operations: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("operation count = %d, want 0", count)
+	}
+}
+
+func TestSnapshotServiceIgnoresTerminatingSiblingPodInTopologyCheck(t *testing.T) {
+	harness := newSnapshotServiceTestHarness(t, model.JobTypeCustom)
+	terminating := harness.pod.DeepCopy()
+	terminating.Name = "old-evicted-pod"
+	terminating.UID = types.UID("old-evicted-pod-uid")
+	terminating.Finalizers = []string{"crater.raids.io/test-hold"}
+	harness.addPod(t, terminating)
+	if err := harness.kubeClient.Delete(t.Context(), terminating); err != nil {
+		t.Fatalf("mark sibling pod deleting: %v", err)
+	}
+
+	result, err := harness.service.Register(t.Context(), harness.request())
+	if err != nil {
+		t.Fatalf("register with terminating sibling pod: %v", err)
+	}
+	if result.Action != SnapshotActionQueued {
+		t.Fatalf("action = %q, want queued", result.Action)
+	}
+	if harness.pushCreator.uniqueJobs() != 1 {
+		t.Fatalf("push jobs = %d, want 1", harness.pushCreator.uniqueJobs())
+	}
+}
+
+func TestSnapshotServiceAllowsLocalCleanupForTerminalFailedAndCanceledPush(t *testing.T) {
+	for _, terminalStatus := range []model.BuildStatus{model.BuildJobFailed, model.BuildJobCanceled} {
+		t.Run(string(terminalStatus), func(t *testing.T) {
+			harness := newSnapshotServiceTestHarness(t, model.JobTypeCustom)
+			req := harness.request()
+			first, err := harness.service.Register(t.Context(), req)
+			if err != nil {
+				t.Fatalf("register: %v", err)
+			}
+			if err := harness.db.Model(&model.SnapshotOperation{}).
+				Where("image_pack_name = ?", first.OperationID).
+				Update("status", terminalStatus).Error; err != nil {
+				t.Fatalf("mark terminal status: %v", err)
+			}
+
+			status, err := harness.service.Status(t.Context(), first.OperationID)
+			if err != nil {
+				t.Fatalf("status: %v", err)
+			}
+			if !status.CanDeleteLocal {
+				t.Fatalf("CanDeleteLocal = false for terminal status %s, want true", terminalStatus)
+			}
+
+			replay, err := harness.service.Register(t.Context(), req)
+			if err != nil {
+				t.Fatalf("replay register: %v", err)
+			}
+			if replay.Action != SnapshotActionDiscard {
+				t.Fatalf("replay action = %q for terminal status %s, want discard", replay.Action, terminalStatus)
+			}
+		})
+	}
+}
+
+func TestSnapshotServiceResumeRegistrationDoesNotRegressConcurrentFinalize(t *testing.T) {
+	harness := newSnapshotServiceTestHarness(t, model.JobTypeCustom)
+	harness.pushCreator.onCreatePush = func(req *packer.SnapshotPushReq) {
+		// Simulate BuildKitReconciler finalizing the operation before Register writes Pushing.
+		if err := harness.db.Model(&model.SnapshotOperation{}).
+			Where("image_pack_name = ?", req.ImagePackName).
+			Updates(map[string]any{
+				"status":         model.BuildJobFinished,
+				"snapshot_stage": model.SnapshotStageCompleted,
+			}).Error; err != nil {
+			t.Errorf("simulate concurrent finalize: %v", err)
+		}
+	}
+
+	result, err := harness.service.Register(t.Context(), harness.request())
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if result.Action != SnapshotActionAlreadyFinished || result.Status != model.BuildJobFinished ||
+		result.Stage != model.SnapshotStageCompleted {
+		t.Fatalf("registration result = %+v, want already_finished/Finished/Completed", result)
+	}
+	var operation model.SnapshotOperation
+	if err := harness.db.First(&operation).Error; err != nil {
+		t.Fatalf("load operation: %v", err)
+	}
+	if operation.Status != model.BuildJobFinished ||
+		operation.SnapshotStage == nil || *operation.SnapshotStage != model.SnapshotStageCompleted {
+		t.Fatalf("operation regressed after concurrent finalize: status=%s stage=%v", operation.Status, operation.SnapshotStage)
+	}
+}
+
 type snapshotServiceTestHarness struct {
 	service     *SnapshotService
 	db          *gorm.DB
@@ -443,6 +630,20 @@ func (snapshotServiceTestJobRow) TableName() string {
 }
 
 func newSnapshotServiceTestHarness(t *testing.T, jobType model.JobType) *snapshotServiceTestHarness {
+	t.Helper()
+	return newSnapshotServiceTestHarnessWithState(t, jobType, true)
+}
+
+func newRunningSnapshotServiceTestHarness(t *testing.T, jobType model.JobType) *snapshotServiceTestHarness {
+	t.Helper()
+	return newSnapshotServiceTestHarnessWithState(t, jobType, false)
+}
+
+func newSnapshotServiceTestHarnessWithState(
+	t *testing.T,
+	jobType model.JobType,
+	terminated bool,
+) *snapshotServiceTestHarness {
 	t.Helper()
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
@@ -475,6 +676,21 @@ func newSnapshotServiceTestHarness(t *testing.T, jobType model.JobType) *snapsho
 	if err := db.Omit(clause.Associations).Create(&job).Error; err != nil {
 		t.Fatalf("create source job: %v", err)
 	}
+	exitedAt := time.Date(2026, time.November, 18, 12, 0, 0, 0, time.UTC)
+	containerStatus := corev1.ContainerStatus{
+		Name: "main", ContainerID: "containerd://container-id",
+	}
+	podPhase := corev1.PodRunning
+	if terminated {
+		podPhase = corev1.PodFailed
+		containerStatus.State.Terminated = &corev1.ContainerStateTerminated{
+			ContainerID: "containerd://container-id",
+			ExitCode:    137,
+			Reason:      "OOMKilled",
+			StartedAt:   metav1.NewTime(exitedAt.Add(-5 * time.Minute)),
+			FinishedAt:  metav1.NewTime(exitedAt),
+		}
+	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "source-pod", Namespace: "crater-workspace", UID: types.UID("source-pod-uid"),
@@ -489,10 +705,8 @@ func newSnapshotServiceTestHarness(t *testing.T, jobType model.JobType) *snapsho
 			Containers: []corev1.Container{{Name: "main", Image: "registry.example/base:latest"}},
 		},
 		Status: corev1.PodStatus{
-			Phase: corev1.PodRunning,
-			ContainerStatuses: []corev1.ContainerStatus{{
-				Name: "main", ContainerID: "containerd://container-id",
-			}},
+			Phase:             podPhase,
+			ContainerStatuses: []corev1.ContainerStatus{containerStatus},
 		},
 	}
 	scheme := runtime.NewScheme()
@@ -519,7 +733,7 @@ func (h *snapshotServiceTestHarness) request() *SnapshotRegisterRequest {
 		ContainerIDHash: utils.HashRuntimeContainerID("container-id"),
 		LocalReference:  "localhost/crater-snapshot:0123456789abcdef",
 		ExitCode:        137, ExitedAt: exitedAt, ObservedReason: "OOMKilled",
-		CapturedAt: exitedAt.Add(time.Second), AgentVersion: "test",
+		CapturedAt: exitedAt.Add(time.Second), DaemonVersion: "test",
 	}
 	req.IdempotencyKey = CanonicalSnapshotKey(&req)
 	return &req
@@ -527,6 +741,7 @@ func (h *snapshotServiceTestHarness) request() *SnapshotRegisterRequest {
 
 func (h *snapshotServiceTestHarness) replacePod(t *testing.T, pod *corev1.Pod) {
 	t.Helper()
+	desiredStatus := pod.Status.DeepCopy()
 	var current corev1.Pod
 	if err := h.kubeClient.Get(t.Context(), client.ObjectKeyFromObject(pod), &current); err != nil {
 		t.Fatalf("get current pod: %v", err)
@@ -534,6 +749,10 @@ func (h *snapshotServiceTestHarness) replacePod(t *testing.T, pod *corev1.Pod) {
 	pod.ResourceVersion = current.ResourceVersion
 	if err := h.kubeClient.Update(t.Context(), pod); err != nil {
 		t.Fatalf("update pod: %v", err)
+	}
+	pod.Status = *desiredStatus
+	if err := h.kubeClient.Status().Update(t.Context(), pod); err != nil {
+		t.Fatalf("update pod status: %v", err)
 	}
 }
 

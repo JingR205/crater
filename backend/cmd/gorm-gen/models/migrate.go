@@ -248,14 +248,27 @@ func snapshotOperationMigration() *gormigrate.Migration {
 	}
 }
 
-func snapshotAgentStatusMigration() *gormigrate.Migration {
+func snapshotDaemonStatusMigration() *gormigrate.Migration {
 	return &gormigrate.Migration{
-		ID: "202611181230",
+		ID: "202612021400",
 		Migrate: func(tx *gorm.DB) error {
-			return tx.AutoMigrate(&model.SnapshotAgentStatus{})
+			migrator := tx.Migrator()
+			if migrator.HasTable("snapshot_agent_statuses") && !migrator.HasTable(&model.SnapshotDaemonStatus{}) {
+				if err := migrator.RenameTable("snapshot_agent_statuses", &model.SnapshotDaemonStatus{}); err != nil {
+					return err
+				}
+			}
+			if migrator.HasTable(&model.SnapshotDaemonStatus{}) &&
+				migrator.HasColumn(&model.SnapshotDaemonStatus{}, "agent_version") &&
+				!migrator.HasColumn(&model.SnapshotDaemonStatus{}, "daemon_version") {
+				if err := migrator.RenameColumn(&model.SnapshotDaemonStatus{}, "agent_version", "daemon_version"); err != nil {
+					return err
+				}
+			}
+			return tx.AutoMigrate(&model.SnapshotDaemonStatus{})
 		},
 		Rollback: func(tx *gorm.DB) error {
-			return tx.Migrator().DropTable(&model.SnapshotAgentStatus{})
+			return dropTableIfPresent(tx, &model.SnapshotDaemonStatus{})
 		},
 	}
 }
@@ -1748,7 +1761,7 @@ func main() {
 		agentFoundationMigration(),
 		approvalOrderReviewerMigration(),
 		snapshotOperationMigration(),
-		snapshotAgentStatusMigration(),
+		snapshotDaemonStatusMigration(),
 	})
 
 	m.InitSchema(func(tx *gorm.DB) error {
@@ -1765,7 +1778,7 @@ func main() {
 			&model.AITask{},
 			&model.Kaniko{},
 			&model.SnapshotOperation{},
-			&model.SnapshotAgentStatus{},
+			&model.SnapshotDaemonStatus{},
 			&model.Image{},
 			&model.Jobtemplate{},
 			&model.Alert{},

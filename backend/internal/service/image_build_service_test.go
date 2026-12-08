@@ -279,6 +279,84 @@ func TestImageBuildServiceFinalizeDoesNotReopenTerminalSnapshot(t *testing.T) {
 	}
 }
 
+func TestImageBuildServiceFinalizeBuildRespectsSoftDeletedImage(t *testing.T) {
+	db := openImageBuildServiceTestDB(t)
+	if err := db.AutoMigrate(&model.Kaniko{}); err != nil {
+		t.Fatalf("migrate kaniko: %v", err)
+	}
+	packName := "envd-soft-deleted"
+	kaniko := model.Kaniko{
+		UserID: 7, ImagePackName: packName, ImageLink: "registry.example/test/" + packName + ":latest",
+		NameSpace: "images", Status: model.BuildJobRunning, BuildSource: model.EnvdRaw,
+	}
+	if err := db.Create(&kaniko).Error; err != nil {
+		t.Fatalf("create kaniko: %v", err)
+	}
+	img := model.Image{
+		UserID: 7, ImageLink: kaniko.ImageLink, ImagePackName: &packName,
+		TaskType: model.JobTypeCustom, ImageSource: model.ImageCreateType, Size: 512,
+	}
+	if err := db.Create(&img).Error; err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+	if err := db.Delete(&img).Error; err != nil {
+		t.Fatalf("soft-delete image: %v", err)
+	}
+
+	registry := &imageSizeResolverStub{err: bizerr.Internal.ThirdPartyApiError.New("must not be called")}
+	svc := NewImageBuildService(db, registry)
+	if _, err := svc.Finalize(context.Background(), packName); err != nil {
+		t.Fatalf("finalize after soft delete failed: %v", err)
+	}
+	if registry.callCount() != 0 {
+		t.Fatalf("registry calls = %d, want 0", registry.callCount())
+	}
+	var activeCount int64
+	if err := db.Model(&model.Image{}).Where("image_pack_name = ?", packName).Count(&activeCount).Error; err != nil {
+		t.Fatalf("count active images: %v", err)
+	}
+	if activeCount != 0 {
+		t.Fatalf("active image count = %d, want 0 (must not resurrect soft-deleted image)", activeCount)
+	}
+}
+
+func TestImageBuildServiceFinalizeSnapshotRespectsSoftDeletedImage(t *testing.T) {
+	db := openImageBuildServiceTestDB(t)
+	stage := model.SnapshotStageFinalizing
+	op := newImageBuildTestKaniko("snapshot-soft-deleted")
+	op.SnapshotStage = &stage
+	if err := db.Create(&op).Error; err != nil {
+		t.Fatalf("create snapshot op: %v", err)
+	}
+	packName := op.ImagePackName
+	img := model.Image{
+		UserID: 7, ImageLink: op.ImageLink, ImagePackName: &packName,
+		TaskType: model.JobTypeJupyter, ImageSource: model.ImageCreateType, Size: 256,
+	}
+	if err := db.Create(&img).Error; err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+	if err := db.Delete(&img).Error; err != nil {
+		t.Fatalf("soft-delete image: %v", err)
+	}
+
+	registry := &imageSizeResolverStub{err: bizerr.Internal.ThirdPartyApiError.New("must not be called")}
+	svc := NewImageBuildService(db, registry)
+	if _, err := svc.Finalize(context.Background(), packName); err != nil {
+		t.Fatalf("finalize snapshot after soft delete failed: %v", err)
+	}
+	if registry.callCount() != 0 {
+		t.Fatalf("registry calls = %d, want 0", registry.callCount())
+	}
+	var activeCount int64
+	if err := db.Model(&model.Image{}).Where("image_pack_name = ?", packName).Count(&activeCount).Error; err != nil {
+		t.Fatalf("count active images: %v", err)
+	}
+	if activeCount != 0 {
+		t.Fatalf("active image count = %d, want 0", activeCount)
+	}
+}
+
 func openImageBuildServiceTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())

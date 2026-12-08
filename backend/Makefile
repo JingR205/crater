@@ -6,12 +6,12 @@ GIN_MODE ?= debug
 CACHE_DIR := $(PWD)/.cache
 GOCACHE ?= $(CACHE_DIR)/go-build
 GOLANGCI_LINT_CACHE ?= $(CACHE_DIR)/golangci-lint
-SNAPSHOT_AGENT_IMAGE ?= crater-node-snapshot-agent:spike
-SNAPSHOT_AGENT_NERDCTL_VERSION := 2.1.2
-SNAPSHOT_AGENT_NERDCTL_ARCHIVE_SHA256 := 1a08c35d16a0db0b4ac298adb8e4dab4293803d492cbba7aaf862a48a04c463d
-SNAPSHOT_AGENT_NERDCTL_LICENSE_SHA256 := cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
-SNAPSHOT_AGENT_NERDCTL_NOTICE_SHA256 := ff833970ecea8008091acd1b4d3eb5d87561acb7d4a364eab48ff8a1f2b759a6
-SNAPSHOT_AGENT_CA_CERTIFICATES ?= /etc/ssl/certs/ca-certificates.crt
+SNAPSHOTD_IMAGE ?= crater-snapshot-daemon:spike
+SNAPSHOTD_NERDCTL_VERSION := 2.1.2
+SNAPSHOTD_NERDCTL_ARCHIVE_SHA256 := 1a08c35d16a0db0b4ac298adb8e4dab4293803d492cbba7aaf862a48a04c463d
+SNAPSHOTD_NERDCTL_LICENSE_SHA256 := cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+SNAPSHOTD_NERDCTL_NOTICE_SHA256 := ff833970ecea8008091acd1b4d3eb5d87561acb7d4a364eab48ff8a1f2b759a6
+SNAPSHOTD_CA_CERTIFICATES ?= /etc/ssl/certs/ca-certificates.crt
 
 export GOCACHE
 export GOLANGCI_LINT_CACHE
@@ -183,7 +183,7 @@ run: prepare show-kubeconfig fmt docs imports ## Run a controller from your host
 	GIN_MODE="$(GIN_MODE)" KUBECONFIG="$(KUBECONFIG_PATH)" go run -ldflags="$(VERSION_LDFLAGS)" cmd/crater/main.go
 
 .PHONY: pre-commit-check
-pre-commit-check: lint docs test-tensorboard-launcher test-job-sessions test-snapshot-agent test-snapshot-backend ## Run lint, docs and isolated tests.
+pre-commit-check: lint docs test-tensorboard-launcher test-job-sessions test-snapshotd test-snapshot-backend ## Run lint, docs and isolated tests.
 
 .PHONY: test-tensorboard-launcher
 test-tensorboard-launcher: ## Test the embedded launcher with Python 3 (standard library only).
@@ -195,26 +195,26 @@ test-job-sessions: ## Test job sessions and browser/native request compatibility
 	# Test request parsing separately from service initialization and its database migration.
 	go test -race ./internal/middleware/jwt_request.go ./internal/middleware/jwt_request_test.go
 
-.PHONY: test-snapshot-agent
-test-snapshot-agent: ## Test the node snapshot agent without cluster or runtime access.
-	go test -race ./internal/snapshotagent ./cmd/node-snapshot-agent
+.PHONY: test-snapshotd
+test-snapshotd: ## Test the snapshot daemon (snapshotd) without cluster or runtime access.
+	go test -race ./internal/snapshotd ./cmd/snapshotd
 
 .PHONY: test-snapshot-backend
 test-snapshot-backend: ## Test automatic Snapshot backend logic without database or cluster access.
 	go test -race ./dao/model ./pkg/utils ./pkg/config ./internal/snapshotauth ./pkg/packer
 	go test -race \
 		./internal/service/image_build_service.go \
-		./internal/service/snapshot_agent_service.go \
+		./internal/service/snapshot_daemon_service.go \
 		./internal/service/snapshot_service.go \
 		./internal/service/snapshot_query_service.go \
 		./internal/service/image_build_service_test.go \
-		./internal/service/snapshot_agent_service_test.go \
+		./internal/service/snapshot_daemon_service_test.go \
 		./internal/service/snapshot_service_test.go \
 		./internal/service/snapshot_query_service_test.go
 	CRATER_DEBUG_CONFIG_PATH="$(CURDIR)/etc/example-config.yaml" go test -race \
 		./pkg/reconciler/build-reconciler.go \
 		./pkg/reconciler/build-reconciler_test.go
-	go test ./cmd/gorm-gen/models -run '^TestSnapshot(Operation|AgentStatus)MigrationAndRollback$$' -count=1
+	go test ./cmd/gorm-gen/models -run '^TestSnapshot' -count=1
 
 ##@ Build
 
@@ -236,21 +236,21 @@ build-model-metadata-refresh: fmt lint ## Build model metadata refresh binary.
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/model-metadata-refresh cmd/model-metadata-refresh/main.go
 	@echo "$(GREEN)Model metadata refresh binary built successfully: bin/model-metadata-refresh$(RESET)"
 
-.PHONY: build-snapshot-agent
-build-snapshot-agent: fmt ## Build the node snapshot agent binary.
-	@echo "$(YELLOW)Building node snapshot agent binary...$(RESET)"
+.PHONY: build-snapshotd
+build-snapshotd: fmt ## Build the snapshot daemon (snapshotd) binary.
+	@echo "$(YELLOW)Building snapshot daemon (snapshotd) binary...$(RESET)"
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-		-ldflags="-s -w -X main.AgentVersion=$(DEV_APP_VERSION)" \
-		-o bin/node-snapshot-agent ./cmd/node-snapshot-agent
-	@echo "$(GREEN)Node snapshot agent binary built successfully: bin/node-snapshot-agent$(RESET)"
+		-ldflags="-s -w -X main.DaemonVersion=$(DEV_APP_VERSION)" \
+		-o bin/snapshotd ./cmd/snapshotd
+	@echo "$(GREEN)Snapshot daemon (snapshotd) binary built successfully: bin/snapshotd$(RESET)"
 
-.PHONY: prepare-snapshot-agent-nerdctl
-prepare-snapshot-agent-nerdctl: ## Download the pinned nerdctl binary for the node snapshot agent image.
+.PHONY: prepare-snapshotd-nerdctl
+prepare-snapshotd-nerdctl: ## Download the pinned nerdctl binary for the snapshot daemon (snapshotd) image.
 	@set -eu; \
 	mkdir -p "$(LOCALBIN)"; \
-	archive="$(LOCALBIN)/nerdctl-$(SNAPSHOT_AGENT_NERDCTL_VERSION)-linux-amd64.tar.gz"; \
-	license="$(LOCALBIN)/nerdctl-$(SNAPSHOT_AGENT_NERDCTL_VERSION)-LICENSE"; \
-	notice="$(LOCALBIN)/nerdctl-$(SNAPSHOT_AGENT_NERDCTL_VERSION)-NOTICE"; \
+	archive="$(LOCALBIN)/nerdctl-$(SNAPSHOTD_NERDCTL_VERSION)-linux-amd64.tar.gz"; \
+	license="$(LOCALBIN)/nerdctl-$(SNAPSHOTD_NERDCTL_VERSION)-LICENSE"; \
+	notice="$(LOCALBIN)/nerdctl-$(SNAPSHOTD_NERDCTL_VERSION)-NOTICE"; \
 	download_verified() { \
 		destination="$$1"; \
 		expected_sha256="$$2"; \
@@ -265,45 +265,45 @@ prepare-snapshot-agent-nerdctl: ## Download the pinned nerdctl binary for the no
 		fi; \
 		echo "$${expected_sha256}  $${destination}" | sha256sum --check --status; \
 	}; \
-	download_verified "$${archive}" "$(SNAPSHOT_AGENT_NERDCTL_ARCHIVE_SHA256)" \
-		"https://github.com/containerd/nerdctl/releases/download/v$(SNAPSHOT_AGENT_NERDCTL_VERSION)/nerdctl-$(SNAPSHOT_AGENT_NERDCTL_VERSION)-linux-amd64.tar.gz"; \
-	download_verified "$${license}" "$(SNAPSHOT_AGENT_NERDCTL_LICENSE_SHA256)" \
-		"https://raw.githubusercontent.com/containerd/nerdctl/v$(SNAPSHOT_AGENT_NERDCTL_VERSION)/LICENSE"; \
-	download_verified "$${notice}" "$(SNAPSHOT_AGENT_NERDCTL_NOTICE_SHA256)" \
-		"https://raw.githubusercontent.com/containerd/nerdctl/v$(SNAPSHOT_AGENT_NERDCTL_VERSION)/NOTICE"; \
+	download_verified "$${archive}" "$(SNAPSHOTD_NERDCTL_ARCHIVE_SHA256)" \
+		"https://github.com/containerd/nerdctl/releases/download/v$(SNAPSHOTD_NERDCTL_VERSION)/nerdctl-$(SNAPSHOTD_NERDCTL_VERSION)-linux-amd64.tar.gz"; \
+	download_verified "$${license}" "$(SNAPSHOTD_NERDCTL_LICENSE_SHA256)" \
+		"https://raw.githubusercontent.com/containerd/nerdctl/v$(SNAPSHOTD_NERDCTL_VERSION)/LICENSE"; \
+	download_verified "$${notice}" "$(SNAPSHOTD_NERDCTL_NOTICE_SHA256)" \
+		"https://raw.githubusercontent.com/containerd/nerdctl/v$(SNAPSHOTD_NERDCTL_VERSION)/NOTICE"; \
 	tar -xzf "$${archive}" -C "$(LOCALBIN)" nerdctl; \
 	chmod 0555 "$(LOCALBIN)/nerdctl"
-	@echo "$(GREEN)Pinned nerdctl $(SNAPSHOT_AGENT_NERDCTL_VERSION) prepared: bin/nerdctl$(RESET)"
+	@echo "$(GREEN)Pinned nerdctl $(SNAPSHOTD_NERDCTL_VERSION) prepared: bin/nerdctl$(RESET)"
 
-.PHONY: prepare-snapshot-agent-rootfs
-prepare-snapshot-agent-rootfs: build-snapshot-agent prepare-snapshot-agent-nerdctl ## Assemble the minimal node snapshot agent image filesystem.
+.PHONY: prepare-snapshotd-rootfs
+prepare-snapshotd-rootfs: build-snapshotd prepare-snapshotd-nerdctl ## Assemble the minimal snapshot daemon (snapshotd) image filesystem.
 	@set -eu; \
-	test -s "$(SNAPSHOT_AGENT_CA_CERTIFICATES)"; \
+	test -s "$(SNAPSHOTD_CA_CERTIFICATES)"; \
 	rootfs="$$(mktemp -d)"; \
 	trap 'rm -rf "$${rootfs}"' EXIT; \
 	chmod 0755 "$${rootfs}"; \
 	install -d -m 1777 "$${rootfs}/tmp"; \
-	install -D -m 0555 "$(LOCALBIN)/node-snapshot-agent" "$${rootfs}/usr/local/bin/node-snapshot-agent"; \
+	install -D -m 0555 "$(LOCALBIN)/snapshotd" "$${rootfs}/usr/local/bin/snapshotd"; \
 	install -D -m 0555 "$(LOCALBIN)/nerdctl" "$${rootfs}/usr/local/bin/nerdctl"; \
-	install -D -m 0444 "$(SNAPSHOT_AGENT_CA_CERTIFICATES)" "$${rootfs}/etc/ssl/certs/ca-certificates.crt"; \
+	install -D -m 0444 "$(SNAPSHOTD_CA_CERTIFICATES)" "$${rootfs}/etc/ssl/certs/ca-certificates.crt"; \
 	install -D -m 0444 LICENSE "$${rootfs}/usr/share/doc/crater/LICENSE"; \
 	install -D -m 0444 NOTICE "$${rootfs}/usr/share/doc/crater/NOTICE"; \
-	install -D -m 0444 "$(LOCALBIN)/nerdctl-$(SNAPSHOT_AGENT_NERDCTL_VERSION)-LICENSE" "$${rootfs}/usr/share/doc/nerdctl/LICENSE"; \
-	install -D -m 0444 "$(LOCALBIN)/nerdctl-$(SNAPSHOT_AGENT_NERDCTL_VERSION)-NOTICE" "$${rootfs}/usr/share/doc/nerdctl/NOTICE"; \
+	install -D -m 0444 "$(LOCALBIN)/nerdctl-$(SNAPSHOTD_NERDCTL_VERSION)-LICENSE" "$${rootfs}/usr/share/doc/nerdctl/LICENSE"; \
+	install -D -m 0444 "$(LOCALBIN)/nerdctl-$(SNAPSHOTD_NERDCTL_VERSION)-NOTICE" "$${rootfs}/usr/share/doc/nerdctl/NOTICE"; \
 	tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
-		-C "$${rootfs}" -czf "$(LOCALBIN)/node-snapshot-agent-rootfs.tar.gz" .; \
-	image_context="$(LOCALBIN)/node-snapshot-agent-image-context"; \
+		-C "$${rootfs}" -czf "$(LOCALBIN)/snapshotd-rootfs.tar.gz" .; \
+	image_context="$(LOCALBIN)/snapshotd-image-context"; \
 	mkdir -p "$${image_context}"; \
-	cp "$(LOCALBIN)/node-snapshot-agent-rootfs.tar.gz" "$${image_context}/node-snapshot-agent-rootfs.tar.gz"
-	@echo "$(GREEN)Node snapshot agent root filesystem prepared: bin/node-snapshot-agent-rootfs.tar.gz$(RESET)"
+	cp "$(LOCALBIN)/snapshotd-rootfs.tar.gz" "$${image_context}/snapshotd-rootfs.tar.gz"
+	@echo "$(GREEN)Snapshot daemon (snapshotd) root filesystem prepared: bin/snapshotd-rootfs.tar.gz$(RESET)"
 
-.PHONY: build-snapshot-agent-image
-build-snapshot-agent-image: prepare-snapshot-agent-rootfs ## Build the local-only node snapshot agent spike image.
-	@echo "$(YELLOW)Building node snapshot agent image: $(SNAPSHOT_AGENT_IMAGE)$(RESET)"
+.PHONY: build-snapshotd-image
+build-snapshotd-image: prepare-snapshotd-rootfs ## Build the local-only snapshot daemon (snapshotd) spike image.
+	@echo "$(YELLOW)Building snapshot daemon (snapshotd) image: $(SNAPSHOTD_IMAGE)$(RESET)"
 	docker build --network=none --platform=linux/amd64 \
-		-f node-snapshot-agent.Dockerfile \
-		-t "$(SNAPSHOT_AGENT_IMAGE)" "$(LOCALBIN)/node-snapshot-agent-image-context"
-	@echo "$(GREEN)Node snapshot agent image built successfully: $(SNAPSHOT_AGENT_IMAGE)$(RESET)"
+		-f snapshotd.Dockerfile \
+		-t "$(SNAPSHOTD_IMAGE)" "$(LOCALBIN)/snapshotd-image-context"
+	@echo "$(GREEN)Snapshot daemon (snapshotd) image built successfully: $(SNAPSHOTD_IMAGE)$(RESET)"
 
 ##@ Development Tools
 

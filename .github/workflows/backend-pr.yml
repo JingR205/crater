@@ -65,8 +65,8 @@ jobs:
       - name: Test job session and browser compatibility
         run: make test-job-sessions
 
-      - name: Test node snapshot agent
-        run: make test-snapshot-agent
+      - name: Test snapshot daemon (snapshotd)
+        run: make test-snapshotd
 
       - name: Test automatic Snapshot backend
         run: make test-snapshot-backend
@@ -111,5 +111,5 @@ jobs:
         env:
           CGO_ENABLED: 0
 
-      - name: Build node snapshot agent image
-        run: make build-snapshot-agent-image SNAPSHOT_AGENT_IMAGE=crater-node-snapshot-agent:ci
+      - name: Build snapshot daemon (snapshotd) image
+        run: make build-snapshotd-image SNAPSHOTD_IMAGE=crater-snapshot-daemon:ci

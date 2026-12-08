@@ -195,7 +195,7 @@ A comprehensive AI development platform for Kubernetes that provides GPU resourc
 | host | string | `"crater.example.com"` | Domain name or IP address that the server will bind to (Required) Must be specified for the server to start |
 | imagePullPolicy | string | `"Always"` | Image pull policy for chart workloads and dynamically created TensorBoard panels Allowed values: "Always", "IfNotPresent", or "Never" |
 | imagePullSecrets | list | `[]` | Image pull secrets for chart workloads and dynamically created TensorBoard panels TensorBoard secrets must also exist in namespaces.job |
-| images | object | `{"agent":{"repository":"ghcr.io/raids-lab/crater-agent","tag":"latest"},"backend":{"repository":"ghcr.io/raids-lab/crater-backend","tag":"latest"},"buildkit":{"repository":"docker.io/moby/buildkit","tag":"v0.23.1"},"buildx":{"repository":"ghcr.io/raids-lab/buildx-client","tag":"latest"},"cronjob":{"repository":"docker.io/badouralix/curl-jq","tag":"latest"},"dbBackup":{"repository":"docker.io/library/postgres","tag":"16.4"},"envd":{"repository":"ghcr.io/raids-lab/envd-client","tag":"latest"},"frontend":{"repository":"ghcr.io/raids-lab/crater-frontend","tag":"latest"},"grafanaProxy":{"repository":"docker.io/library/nginx","tag":"1.27.3-bookworm"},"nerdctl":{"repository":"ghcr.io/raids-lab/nerdctl-client","tag":"latest"},"nodeSnapshotAgent":{"repository":"ghcr.io/raids-lab/crater-node-snapshot-agent","tag":"latest"},"storage":{"repository":"ghcr.io/raids-lab/storage-server","tag":"latest"},"tensorboard":{"repository":"docker.io/tensorflow/tensorflow","tag":"2.20.0"}}` | Container images configuration |
+| images | object | `{"agent":{"repository":"ghcr.io/raids-lab/crater-agent","tag":"latest"},"backend":{"repository":"ghcr.io/raids-lab/crater-backend","tag":"latest"},"buildkit":{"repository":"docker.io/moby/buildkit","tag":"v0.23.1"},"buildx":{"repository":"ghcr.io/raids-lab/buildx-client","tag":"latest"},"cronjob":{"repository":"docker.io/badouralix/curl-jq","tag":"latest"},"dbBackup":{"repository":"docker.io/library/postgres","tag":"16.4"},"envd":{"repository":"ghcr.io/raids-lab/envd-client","tag":"latest"},"frontend":{"repository":"ghcr.io/raids-lab/crater-frontend","tag":"latest"},"grafanaProxy":{"repository":"docker.io/library/nginx","tag":"1.27.3-bookworm"},"nerdctl":{"repository":"ghcr.io/raids-lab/nerdctl-client","tag":"latest"},"snapshotDaemon":{"repository":"ghcr.io/raids-lab/crater-snapshot-daemon","tag":"latest"},"storage":{"repository":"ghcr.io/raids-lab/storage-server","tag":"latest"},"tensorboard":{"repository":"docker.io/tensorflow/tensorflow","tag":"2.20.0"}}` | Container images configuration |
 | images.agent.repository | string | `"ghcr.io/raids-lab/crater-agent"` | Crater-Agent AI SDK runtime image repository |
 | images.agent.tag | string | `"latest"` | Crater-Agent image tag |
 | images.backend.repository | string | `"ghcr.io/raids-lab/crater-backend"` | Backend service image repository |
@@ -216,8 +216,8 @@ A comprehensive AI development platform for Kubernetes that provides GPU resourc
 | images.grafanaProxy.tag | string | `"1.27.3-bookworm"` | Grafana proxy image tag |
 | images.nerdctl.repository | string | `"ghcr.io/raids-lab/nerdctl-client"` | Nerdctl image repository for containerd-based builds |
 | images.nerdctl.tag | string | `"latest"` | Nerdctl image tag |
-| images.nodeSnapshotAgent.repository | string | `"ghcr.io/raids-lab/crater-node-snapshot-agent"` | Node-side automatic Snapshot Agent image repository |
-| images.nodeSnapshotAgent.tag | string | `"latest"` | Node-side automatic Snapshot Agent image tag |
+| images.snapshotDaemon.repository | string | `"ghcr.io/raids-lab/crater-snapshot-daemon"` | Node-side automatic Snapshot Daemon image repository |
+| images.snapshotDaemon.tag | string | `"latest"` | Node-side automatic Snapshot Daemon image tag |
 | images.storage.repository | string | `"ghcr.io/raids-lab/storage-server"` | Storage server image repository |
 | images.storage.tag | string | `"latest"` | Storage server image tag |
 | images.tensorboard.repository | string | `"docker.io/tensorflow/tensorflow"` | TensorBoard image repository used by dynamically created panels |
@@ -250,31 +250,31 @@ A comprehensive AI development platform for Kubernetes that provides GPU resourc
 | namespaces.image | string | `"crater-images"` | Namespace for building images |
 | namespaces.job | string | `"crater-workspace"` | Namespace for running jobs |
 | nodeSelector | object | `{"node-role.kubernetes.io/control-plane":""}` | Node selector for chart Deployments Prevents control components from being scheduled to GPU worker nodes |
-| nodeSnapshotAgent | object | `{"affinity":{},"backendURL":"http://crater-backend-svc/api","containerdNamespace":"k8s.io","containerdSocket":"/run/containerd/containerd.sock","enabled":false,"existingTokenSecretName":"","heartbeatInterval":"30s","localRetention":"1h","maxQueuedCaptures":10,"maxSnapshotSizeGiB":40,"minFreeDiskGiB":10,"mode":"observe","networkPolicy":{"apiServerCIDRs":[],"dnsNamespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"dnsPodSelector":{"matchLabels":{"k8s-app":"kube-dns"}},"enabled":true},"nodeSelector":{},"resources":{"limits":{"cpu":"500m","memory":"256Mi"},"requests":{"cpu":"20m","memory":"64Mi"}},"secretRevision":"","snapshotFilesystemHostPath":"/var/lib/containerd","stateHostPath":"/var/lib/crater-snapshot-agent","tokenKey":"token","tolerations":[]}` | Node-side automatic Snapshot Agent configuration |
-| nodeSnapshotAgent.affinity | object | `{}` | Affinity rules for Snapshot Agent Pods |
-| nodeSnapshotAgent.backendURL | string | `"http://crater-backend-svc/api"` | Internal Backend base URL used for registration, status, and heartbeat requests |
-| nodeSnapshotAgent.containerdNamespace | string | `"k8s.io"` | Containerd namespace containing Kubernetes containers and images |
-| nodeSnapshotAgent.containerdSocket | string | `"/run/containerd/containerd.sock"` | Host path of the containerd Unix socket used for events and local image operations |
-| nodeSnapshotAgent.enabled | bool | `false` | Deploy one automatic Snapshot Agent on each eligible node |
-| nodeSnapshotAgent.existingTokenSecretName | string | `""` | Existing Secret in the release namespace containing the Backend authentication token; required when enabled |
-| nodeSnapshotAgent.heartbeatInterval | string | `"30s"` | Agent heartbeat interval; Backend marks an Agent offline after three intervals |
-| nodeSnapshotAgent.mode | string | `"observe"` | Agent mode; use `observe` for rollout verification and `capture` only after separate authorization |
-| nodeSnapshotAgent.localRetention | string | `"1h"` | Maximum time an unconfirmed local capture is retained |
-| nodeSnapshotAgent.maxQueuedCaptures | int | `10` | Maximum number of durable local captures retained per node |
-| nodeSnapshotAgent.maxSnapshotSizeGiB | int | `40` | Maximum container writable-layer size eligible for automatic Snapshot, in GiB |
-| nodeSnapshotAgent.minFreeDiskGiB | int | `10` | Minimum filesystem space that must remain after capture, in GiB |
-| nodeSnapshotAgent.networkPolicy | object | `{"apiServerCIDRs":[],"dnsNamespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"dnsPodSelector":{"matchLabels":{"k8s-app":"kube-dns"}},"enabled":true}` | NetworkPolicy settings for the Snapshot Agent |
-| nodeSnapshotAgent.networkPolicy.apiServerCIDRs | list | `[]` | Optional Kubernetes API CIDRs; empty allows TCP 443 to any destination because Service CIDRs vary by cluster |
-| nodeSnapshotAgent.networkPolicy.dnsNamespaceSelector | object | `{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}}` | Namespace selector for cluster DNS pods |
-| nodeSnapshotAgent.networkPolicy.dnsPodSelector | object | `{"matchLabels":{"k8s-app":"kube-dns"}}` | Pod selector for cluster DNS pods |
-| nodeSnapshotAgent.networkPolicy.enabled | bool | `true` | Restrict Agent ingress and egress when the cluster enforces NetworkPolicy |
-| nodeSnapshotAgent.nodeSelector | object | `{}` | Node selector for eligible Snapshot nodes; empty targets every schedulable node |
-| nodeSnapshotAgent.resources | object | `{"limits":{"cpu":"500m","memory":"256Mi"},"requests":{"cpu":"20m","memory":"64Mi"}}` | Resource requests and limits for each node Agent |
-| nodeSnapshotAgent.secretRevision | string | `""` | Change this value after rotating the external token Secret to roll Backend and Agent pods |
-| nodeSnapshotAgent.snapshotFilesystemHostPath | string | `"/var/lib/containerd"` | Host containerd storage path used only for filesystem free-space checks; change it when containerd uses a custom root |
-| nodeSnapshotAgent.stateHostPath | string | `"/var/lib/crater-snapshot-agent"` | Host directory used to persist the Agent queue and recover it after Pod restarts |
-| nodeSnapshotAgent.tokenKey | string | `"token"` | Key in existingTokenSecretName containing a random token of at least 32 characters |
-| nodeSnapshotAgent.tolerations | list | `[]` | Tolerations for eligible Snapshot nodes |
+| snapshotDaemon | object | `{"affinity":{},"backendURL":"http://crater-backend-svc/api","containerdNamespace":"k8s.io","containerdSocket":"/run/containerd/containerd.sock","enabled":false,"existingTokenSecretName":"","heartbeatInterval":"30s","localRetention":"1h","maxQueuedCaptures":10,"maxSnapshotSizeGiB":40,"minFreeDiskGiB":10,"mode":"observe","networkPolicy":{"apiServerCIDRs":[],"dnsNamespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"dnsPodSelector":{"matchLabels":{"k8s-app":"kube-dns"}},"enabled":true},"nodeSelector":{},"resources":{"limits":{"cpu":"500m","memory":"256Mi"},"requests":{"cpu":"20m","memory":"64Mi"}},"secretRevision":"","snapshotFilesystemHostPath":"/var/lib/containerd","stateHostPath":"/var/lib/crater-snapshot-daemon","tokenKey":"token","tolerations":[]}` | Node-side automatic Snapshot Daemon configuration |
+| snapshotDaemon.affinity | object | `{}` | Affinity rules for Snapshot Daemon Pods |
+| snapshotDaemon.backendURL | string | `"http://crater-backend-svc/api"` | Internal Backend base URL used for registration, status, and heartbeat requests |
+| snapshotDaemon.containerdNamespace | string | `"k8s.io"` | Containerd namespace containing Kubernetes containers and images |
+| snapshotDaemon.containerdSocket | string | `"/run/containerd/containerd.sock"` | Host path of the containerd Unix socket used for events and local image operations |
+| snapshotDaemon.enabled | bool | `false` | Deploy one automatic Snapshot Daemon on each eligible node |
+| snapshotDaemon.existingTokenSecretName | string | `""` | Existing Secret in the release namespace containing the Backend authentication token; required when enabled |
+| snapshotDaemon.heartbeatInterval | string | `"30s"` | Agent heartbeat interval; Backend marks an Agent offline after three intervals |
+| snapshotDaemon.mode | string | `"observe"` | Agent mode; use `observe` for rollout verification and `capture` only after separate authorization |
+| snapshotDaemon.localRetention | string | `"1h"` | Maximum time an unconfirmed local capture is retained |
+| snapshotDaemon.maxQueuedCaptures | int | `10` | Maximum number of durable local captures retained per node |
+| snapshotDaemon.maxSnapshotSizeGiB | int | `40` | Maximum container writable-layer size eligible for automatic Snapshot, in GiB |
+| snapshotDaemon.minFreeDiskGiB | int | `10` | Minimum filesystem space that must remain after capture, in GiB |
+| snapshotDaemon.networkPolicy | object | `{"apiServerCIDRs":[],"dnsNamespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"dnsPodSelector":{"matchLabels":{"k8s-app":"kube-dns"}},"enabled":true}` | NetworkPolicy settings for the Snapshot Daemon |
+| snapshotDaemon.networkPolicy.apiServerCIDRs | list | `[]` | Optional Kubernetes API CIDRs; empty allows TCP 443 to any destination because Service CIDRs vary by cluster |
+| snapshotDaemon.networkPolicy.dnsNamespaceSelector | object | `{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}}` | Namespace selector for cluster DNS pods |
+| snapshotDaemon.networkPolicy.dnsPodSelector | object | `{"matchLabels":{"k8s-app":"kube-dns"}}` | Pod selector for cluster DNS pods |
+| snapshotDaemon.networkPolicy.enabled | bool | `true` | Restrict Agent ingress and egress when the cluster enforces NetworkPolicy |
+| snapshotDaemon.nodeSelector | object | `{}` | Node selector for eligible Snapshot nodes; empty targets every schedulable node |
+| snapshotDaemon.resources | object | `{"limits":{"cpu":"500m","memory":"256Mi"},"requests":{"cpu":"20m","memory":"64Mi"}}` | Resource requests and limits for each node Agent |
+| snapshotDaemon.secretRevision | string | `""` | Change this value after rotating the external token Secret to roll Backend and Agent pods |
+| snapshotDaemon.snapshotFilesystemHostPath | string | `"/var/lib/containerd"` | Host containerd storage path used only for filesystem free-space checks; change it when containerd uses a custom root |
+| snapshotDaemon.stateHostPath | string | `"/var/lib/crater-snapshot-daemon"` | Host directory used to persist the Agent queue and recover it after Pod restarts |
+| snapshotDaemon.tokenKey | string | `"token"` | Key in existingTokenSecretName containing a random token of at least 32 characters |
+| snapshotDaemon.tolerations | list | `[]` | Tolerations for eligible Snapshot nodes |
 | protocol | string | `"http"` | Protocol for server communication ("http" or "https") |
 | quotaAgent | object | `{"enabled":false,"existingClaim":"","replicas":1,"resources":{"limits":{"cpu":"500m","memory":"512Mi"},"requests":{"cpu":"50m","memory":"64Mi"}}}` | Dedicated CephFS quota agent. The existing PVC must be a static CephFS volume for the same subvolume as storage.pvcName, mounted with a CephX client whose MDS capability includes the path-scoped "p" flag. |
 | quotaAgent.enabled | bool | `false` | Create the internal quota-agent Deployment and Service The Deployment reuses images.storage and switches behavior with CRATER_STORAGE_MODE=quota-agent. |
