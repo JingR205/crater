@@ -235,6 +235,20 @@ func ensureJobAccessResources(
 			TargetPort: intstr.FromInt(jupyterPort),
 			Protocol:   v1.ProtocolTCP,
 		}
+		if job.Annotations[crclient.WebIDEProxyAnnotation] == "v1" {
+			if _, err = serviceManager.CreateIngressWithPrefix(
+				ctx,
+				[]metav1.OwnerReference{*metav1.NewControllerRef(job, batch.SchemeGroupVersion.WithKind("Job"))},
+				job.Labels,
+				port,
+				config.GetConfig().Host,
+				baseURL,
+				crclient.IngressOptions{WebIDEPath: true},
+			); err != nil {
+				return fmt.Errorf("failed to create path-based webide ingress: %w", err)
+			}
+			break
+		}
 		randomSuffix := fmt.Sprintf("%s-%d", job.Name[len(job.Name)-5:], userID)
 		if _, err = serviceManager.CreateNamedIngress(
 			ctx,

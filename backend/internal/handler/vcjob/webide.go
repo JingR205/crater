@@ -3,10 +3,14 @@ package vcjob
 import (
 	"fmt"
 	"log"
+	"os"
 	"regexp"
 
 	"github.com/gin-gonic/gin"
 	v1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -84,8 +88,17 @@ func (mgr *VolcanojobMgr) CreateWebIDEJob(c *gin.Context) {
 	// baseURL for ingress paths (without type prefix)
 	baseURL := jobName[4:] // Remove "vsc-" prefix
 
-	// Unified jupyter start command
+	proxyEnabled := os.Getenv("CRATER_DEV_WEBIDE_PATH_INGRESS") == "true"
+	proxyImage := os.Getenv("CRATER_DEV_WEBIDE_PROXY_IMAGE")
 	webideCommand := fmt.Sprintf("code-server --bind-addr 0.0.0.0:%d", JupyterPort)
+
+	if proxyEnabled {
+		if proxyImage == "" {
+			resputil.Error(c, "WebIDE proxy image is missing", resputil.ServiceError)
+			return
+		}
+		webideCommand = "code-server --bind-addr 127.0.0.1:18888"
+	}
 
 	commandArgs := []string{
 		"/bin/bash",
@@ -119,6 +132,14 @@ func (mgr *VolcanojobMgr) CreateWebIDEJob(c *gin.Context) {
 	if err != nil {
 		resputil.Error(c, err.Error(), resputil.NotSpecified)
 		return
+	}
+
+	if proxyEnabled {
+		if jobAnnotations == nil {
+			jobAnnotations = make(map[string]string)
+		}
+		jobAnnotations[crclient.WebIDEProxyAnnotation] = "v1"
+		podSpec.InitContainers = append(podSpec.InitContainers, webIDEProxy(proxyImage, baseURL))
 	}
 
 	// 6. Create volcano job
@@ -224,6 +245,17 @@ func (mgr *VolcanojobMgr) GetWebIDESecret(c *gin.Context) {
 	// Construct the full URL directly
 	host := config.GetConfig().Host
 	fullURL := fmt.Sprintf("https://%s.%s", randomPrefix, host)
+	ingress := &networkingv1.Ingress{}
+	err = mgr.client.Get(c, client.ObjectKey{Namespace: namespace, Name: "ing-" + baseURL + "-webide"}, ingress)
+	if err == nil && metav1.IsControlledBy(ingress, vcjob) {
+		path := ingress.Annotations[crclient.AnnotationKeyPublicPath]
+		if path == "/ingress/"+baseURL+"/" {
+			fullURL = "https://" + host + path
+		}
+	} else if err != nil && !apierrors.IsNotFound(err) {
+		resputil.Error(c, err.Error(), resputil.NotSpecified)
+		return
+	}
 
 	// Check if password has been cached in the job annotations
 	password, ok := vcjob.Annotations[AnnotationKeyWebIDE]
@@ -271,4 +303,23 @@ func (mgr *VolcanojobMgr) GetWebIDESecret(c *gin.Context) {
 		PodName:   podName,
 		Namespace: namespace,
 	})
+}
+
+// Native sidecars terminate with the editor and do not mount user files.
+func webIDEProxy(image, baseURL string) v1.Container {
+	return v1.Container{
+		Name:          "webide-path-proxy",
+		Image:         image,
+		Args:          []string{baseURL},
+		RestartPolicy: ptr.To(v1.ContainerRestartPolicyAlways),
+		SecurityContext: &v1.SecurityContext{
+			RunAsNonRoot: ptr.To(true), ReadOnlyRootFilesystem: ptr.To(true),
+			AllowPrivilegeEscalation: ptr.To(false),
+			Capabilities:             &v1.Capabilities{Drop: []v1.Capability{"ALL"}},
+		},
+		Resources: v1.ResourceRequirements{
+			Requests: v1.ResourceList{v1.ResourceCPU: resource.MustParse("10m"), v1.ResourceMemory: resource.MustParse("16Mi")},
+			Limits:   v1.ResourceList{v1.ResourceCPU: resource.MustParse("250m"), v1.ResourceMemory: resource.MustParse("64Mi")},
+		},
+	}
 }

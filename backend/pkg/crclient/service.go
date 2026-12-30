@@ -12,6 +12,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
@@ -26,6 +27,7 @@ type CraterJobType string
 // IngressOptions contains optional settings applied to a prefixed Ingress.
 type IngressOptions struct {
 	Annotations map[string]string
+	WebIDEPath  bool
 }
 
 func ingressAnnotations(portName string, options []IngressOptions) map[string]string {
@@ -58,7 +60,8 @@ const (
 	LabelKeyTaskUser    = "crater.raids.io/task-user"
 	LalbeKeyTaskAccount = "crater.raids.io/task-account"
 
-	AnnotationKeyPortName = "crater.raids.io/port-name" // Annotation key for port name
+	AnnotationKeyPublicPath = "crater.raids.io/public-path"
+	AnnotationKeyPortName   = "crater.raids.io/port-name" // Annotation key for port name
 
 	Poll    = 500 * time.Millisecond // Polling interval for checking service creation
 	Timeout = 5 * time.Second        // Timeout for service creation
@@ -310,6 +313,10 @@ func (s *serviceManagerImpl) CreateIngressWithPrefix(
 	namespace := s.config.Namespaces.Job
 	labels := s.GenerateLabels(podSelector)
 
+	webIDEPath := len(options) > 0 && options[0].WebIDEPath
+	if webIDEPath && len(validation.IsDNS1123Label(prefix)) != 0 {
+		return "", fmt.Errorf("invalid ingress path label %q", prefix)
+	}
 	serviceName := fmt.Sprintf("svc-%s-%s", prefix, port.Name)
 	svc := &v1.Service{
 		ObjectMeta: metav1.ObjectMeta{
@@ -337,13 +344,18 @@ func (s *serviceManagerImpl) CreateIngressWithPrefix(
 	prefix = fmt.Sprintf("/ingress%s", prefix)
 
 	pathType := networkingv1.PathTypePrefix
+	annotations := ingressAnnotations(port.Name, options)
+	if webIDEPath {
+		prefix += "/"
+		annotations[AnnotationKeyPublicPath] = prefix
+	}
 	ingress := &networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            ingressName,
 			Namespace:       namespace,
 			OwnerReferences: ownerReferences,
 			Labels:          labels,
-			Annotations:     ingressAnnotations(port.Name, options),
+			Annotations:     annotations,
 		},
 		Spec: networkingv1.IngressSpec{
 			IngressClassName: ptr.To("nginx"),
@@ -380,6 +392,13 @@ func (s *serviceManagerImpl) CreateIngressWithPrefix(
 	}
 
 	if err = s.client.Create(ctx, ingress); err != nil {
+		if webIDEPath {
+			uid := svc.UID
+			cleanupErr := s.client.Delete(ctx, svc, client.Preconditions{UID: &uid})
+			if client.IgnoreNotFound(cleanupErr) != nil {
+				return "", fmt.Errorf("failed to create ingress: %w; service cleanup failed: %v", err, cleanupErr)
+			}
+		}
 		return "", fmt.Errorf("failed to create ingress: %w", err)
 	}
 
@@ -495,6 +514,9 @@ func (s *serviceManagerImpl) CreateIngress(
 	host,
 	username string,
 ) (ingressPath string, err error) {
+	if PathPortsEnabled(podSelector) {
+		return s.createPortPath(ctx, ownerReferences, podSelector, port, host)
+	}
 	randomPrefix := uuid.New().String()[:5]
 	return s.CreateNamedIngress(ctx, ownerReferences, podSelector, port, host, username, randomPrefix)
 }

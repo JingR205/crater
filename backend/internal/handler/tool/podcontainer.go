@@ -25,6 +25,7 @@ import (
 	"github.com/raids-lab/crater/internal/handler"
 	"github.com/raids-lab/crater/internal/resputil"
 	"github.com/raids-lab/crater/internal/service"
+	vcjobservice "github.com/raids-lab/crater/internal/service/vcjob"
 	"github.com/raids-lab/crater/internal/util"
 	"github.com/raids-lab/crater/pkg/config"
 	"github.com/raids-lab/crater/pkg/constants"
@@ -232,12 +233,12 @@ func (mgr *APIServerMgr) matchIngressesWithServices(
 				for _, rule := range ingress.Spec.Rules {
 					host := rule.Host // Extract the host from the ingress rule
 					for _, httpPath := range rule.HTTP.Paths {
-						if httpPath.Backend.Service.Name != svc.Name {
+						if httpPath.Backend.Service == nil || ingressTarget(ingress, httpPath) != svc.Name {
 							continue
 						}
 						var containerPort int32
 						for _, svcPort := range svc.Spec.Ports {
-							if svcPort.Port == httpPath.Backend.Service.Port.Number {
+							if ingress.Annotations[crclient.PortTarget] == svc.Name || svcPort.Port == httpPath.Backend.Service.Port.Number {
 								if svcPort.TargetPort.Type == intstr.Int {
 									containerPort = svcPort.TargetPort.IntVal
 								}
@@ -251,7 +252,11 @@ func (mgr *APIServerMgr) matchIngressesWithServices(
 						}
 
 						// Construct the full ingress path
-						ingressPath := fmt.Sprintf("https://%s%s", host, httpPath.Path)
+						path := httpPath.Path
+						if publicPath := ingress.Annotations[crclient.AnnotationKeyPublicPath]; publicPath != "" {
+							path = publicPath
+						}
+						ingressPath := fmt.Sprintf("https://%s%s", host, path)
 						ingressRules = append(ingressRules, PodIngress{
 							Name:   portName,
 							Port:   containerPort,
@@ -266,15 +271,37 @@ func (mgr *APIServerMgr) matchIngressesWithServices(
 }
 
 // 检查 Ingress 是否与指定的 Service 匹配
+func ingressTarget(ing *networkingv1.Ingress, path networkingv1.HTTPIngressPath) string {
+	if path.Backend.Service == nil {
+		return ""
+	}
+	if target := ing.Annotations[crclient.PortTarget]; target != "" {
+		return target
+	}
+	return path.Backend.Service.Name
+}
+
 func isIngressServiceMatch(ingress *networkingv1.Ingress, svc *v1.Service) bool {
 	for _, rule := range ingress.Spec.Rules {
 		for _, httpPath := range rule.HTTP.Paths {
-			if httpPath.Backend.Service.Name == svc.Name {
+			if ingressTarget(ingress, httpPath) == svc.Name {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func canManagePort(c *gin.Context, pod *v1.Pod) bool {
+	if !crclient.PathPortsEnabled(pod.Labels) {
+		return true
+	}
+	owner := metav1.GetControllerOf(pod)
+	if pod.Namespace != config.GetConfig().Namespaces.Job || owner == nil || owner.Kind != "Job" || owner.Name != pod.Labels["volcano.sh/job-name"] {
+		return false
+	}
+	_, err := vcjobservice.VisibleJobByName(c, owner.Name, util.GetToken(c)).First()
+	return err == nil
 }
 
 // CreatePodIngress creates a new ingress rule for a pod
@@ -319,6 +346,10 @@ func (mgr *APIServerMgr) CreatePodIngress(c *gin.Context) {
 		return
 	}
 
+	if !canManagePort(c, &pod) {
+		resputil.BadRequestError(c, "job unavailable")
+		return
+	}
 	// Use CreateIngress to create ingress and service
 	podSelector := pod.Labels
 	port := &v1.ServicePort{
@@ -385,6 +416,10 @@ func (mgr *APIServerMgr) DeletePodIngress(c *gin.Context) {
 		return
 	}
 
+	if !canManagePort(c, &pod) {
+		resputil.BadRequestError(c, "job unavailable")
+		return
+	}
 	// Retrieve the service to delete
 	serviceToDelete, err := mgr.getServiceForPort(c, req.Namespace, pod.Labels, ingressMgr.Port)
 	if err != nil {
@@ -429,7 +464,7 @@ func (mgr *APIServerMgr) getServiceForPort(c *gin.Context, namespace string, lab
 		svc := &services.Items[i]
 		if svc.Spec.Type == v1.ServiceTypeClusterIP {
 			for _, svcPort := range svc.Spec.Ports {
-				if svcPort.Port == port {
+				if (svc.Annotations[crclient.PortTarget] == svc.Name && svcPort.TargetPort.IntVal == port) || (svc.Annotations[crclient.PortTarget] == "" && svcPort.Port == port) {
 					return svc, nil
 				}
 			}
@@ -451,7 +486,7 @@ func (mgr *APIServerMgr) getIngressForService(c *gin.Context, namespace, service
 		ing := &ingresses.Items[i]
 		for _, rule := range ing.Spec.Rules {
 			for _, path := range rule.HTTP.Paths {
-				if path.Backend.Service != nil && path.Backend.Service.Name == serviceName {
+				if ingressTarget(ing, path) == serviceName {
 					return ing, nil
 				}
 			}
